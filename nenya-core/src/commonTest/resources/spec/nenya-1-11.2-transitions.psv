@@ -50,24 +50,29 @@
 # added §8.8. The row block moved from lines 1095–1109 to 1114–1128, a uniform shift; only the
 # first column changed, and the set of (from, to) pairs is identical. A transcription change under
 # STOP RULE 1, as above.
+#
+# Regenerated for revision `1.17` (decision W), which added lines to §0, §1, §4.3, §4.5, §7.4,
+# §7.5, §7.6 and §9.1. The row block moved from lines 1114–1128 to 1128–1142, a uniform shift;
+# only the first column changed, and the set of (from, to) pairs is identical. A transcription
+# change under STOP RULE 1, as above.
 
-1114 | — | proposed
-1115 | proposed | accepted
-1116 | proposed | cancelled
-1117 | proposed | expired
-1118 | accepted | committed
-1119 | accepted | cancelled
-1119 | accepted | expired
-1120 | committed | awaiting_payment
-1121 | committed | cancelled
-1121 | committed | expired
-1121 | committed | disputed
-1122 | awaiting_payment | paid
-1123 | awaiting_payment | cancelled
-1123 | awaiting_payment | expired
-1123 | awaiting_payment | disputed
-1124 | paid | released
-1125 | paid | disputed
-1126 | released | settled
-1127 | released | disputed
-1128 | released | disputed
+1128 | — | proposed
+1129 | proposed | accepted
+1130 | proposed | cancelled
+1131 | proposed | expired
+1132 | accepted | committed
+1133 | accepted | cancelled
+1133 | accepted | expired
+1134 | committed | awaiting_payment
+1135 | committed | cancelled
+1135 | committed | expired
+1135 | committed | disputed
+1136 | awaiting_payment | paid
+1137 | awaiting_payment | cancelled
+1137 | awaiting_payment | expired
+1137 | awaiting_payment | disputed
+1138 | paid | released
+1139 | paid | disputed
+1140 | released | settled
+1141 | released | disputed
+1142 | released | disputed

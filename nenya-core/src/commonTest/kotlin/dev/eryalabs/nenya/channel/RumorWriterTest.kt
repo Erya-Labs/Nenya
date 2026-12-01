@@ -931,6 +931,8 @@ class RumorWriterTest {
                 ChannelVocabulary.ITEM + ChannelVocabulary.PRICE
         // §8.6's and §9.2's are `PaymentWriterTest`'s, which runs the same loop over them.
         RumorWriterFixtures.Shape.PAYMENT_REQUEST, RumorWriterFixtures.Shape.RECEIPT -> null
+        // §19's three tags, plus §7.4's and `type`, which `ReviewStatementMessage.decode` requires.
+        RumorWriterFixtures.Shape.REVIEW_STATEMENT -> ReviewStatementMessage.requiredTags()
     }
 
     /**
@@ -952,6 +954,7 @@ class RumorWriterTest {
                 // §7.4's envelope, its `order` prohibition and its version-collision rule run in
                 // §7.2's attribution above; §6.1's `price` is `PrivateBid.decode`'s.
                 RumorWriterFixtures.Shape.PRIVATE_BID -> PrivateBid.decode(rumor)
+                RumorWriterFixtures.Shape.REVIEW_STATEMENT -> ReviewStatementMessage.decode(rumor)
                 else -> fail("$shape has no decoder in this package")
             }
         }.exceptionOrNull()
@@ -969,6 +972,7 @@ class RumorWriterTest {
         RumorWriterFixtures.Shape.ORDER_UPDATE -> OrderMessageKind.STATUS_UPDATE.type
         RumorWriterFixtures.Shape.COMMITMENT -> OrderMessageKind.DELIVERY_COMMITMENT.type
         RumorWriterFixtures.Shape.PRIVATE_BID -> OrderMessageKind.PRIVATE_BID.type
+        RumorWriterFixtures.Shape.REVIEW_STATEMENT -> OrderMessageKind.REVIEW_STATEMENT.type
         else -> null
     }
 }

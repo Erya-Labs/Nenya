@@ -194,9 +194,9 @@ class ErasedReflectionSweepTest {
                 "picks the synthetic two-argument constructor by its arity",
             "src/jvmTest/kotlin/dev/eryalabs/nenya/seam/SeamStructureTest.kt:215" to
                 "picks the synthetic two-argument constructor by its arity",
-            "src/jvmTest/kotlin/dev/eryalabs/nenya/wire/WireStructureTest.kt:484" to
+            "src/jvmTest/kotlin/dev/eryalabs/nenya/wire/WireStructureTest.kt:493" to
                 "picks the synthetic two-argument constructor by its arity",
-            "src/jvmTest/kotlin/dev/eryalabs/nenya/wire/WireStructureTest.kt:503" to
+            "src/jvmTest/kotlin/dev/eryalabs/nenya/wire/WireStructureTest.kt:512" to
                 "picks the synthetic two-argument constructor by its arity",
         )
 
@@ -231,9 +231,9 @@ class ErasedReflectionSweepTest {
             // item 2 scan's sweep target — the same two reads, unchanged, declared on the same terms.
             // T84 moved them to 676 and 781 with the three imports `channel`'s sweep needs — the same
             // two reads, unchanged, declared on the same terms.
-            "src/jvmTest/kotlin/dev/eryalabs/nenya/conformance/HostileInputSweepTest.kt:676" to
+            "src/jvmTest/kotlin/dev/eryalabs/nenya/conformance/HostileInputSweepTest.kt:693" to
                 "dispatches through Enum::class.java.isAssignableFrom",
-            "src/jvmTest/kotlin/dev/eryalabs/nenya/conformance/HostileInputSweepTest.kt:781" to
+            "src/jvmTest/kotlin/dev/eryalabs/nenya/conformance/HostileInputSweepTest.kt:798" to
                 "tests membership in hostileShapes(), a set of Class objects; its KDoc says the " +
                 "erasure is deliberate, because a filter written against the parameterised type " +
                 "would see nothing at all",

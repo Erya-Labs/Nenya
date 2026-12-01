@@ -121,8 +121,9 @@ Each of the four is optional and independent. Without a clock, no deadline can b
 a listing or bid with an `expiration` answers `CANNOT_SAY`, and an action that has to judge a
 deadline is refused. Randomness must return exactly
 `count` bytes. A short or long answer counts as unavailable. `verifySchnorr` must return
-exactly `"VALID"` or `"INVALID"`. Anything else counts as *not checked*. The environment is
-synchronous even for `sealAsync` and `openAsync`.
+exactly `"VALID"` or `"INVALID"`. Anything else counts as *not checked*. Return `"INVALID"` for a
+key or signature your verifier cannot parse, and when it throws, as BIP-340 does. Return `null` only
+when you have no verifier. The environment is synchronous even for `sealAsync` and `openAsync`.
 
 ### `JsPaymentRequestStore` — the payment requests your user accepted
 
@@ -155,7 +156,10 @@ These rules come from decision **P**:
   - `verifySettlement` and `verifyFeeReceipt` — the answer's `settlement.evidenced`. An `ok`
     answer can hold a receipt that proves nothing, and `settlement.checksNotPerformedHere`
     names what was not checked. Never treat a payment as made on `ok` alone;
-  - `stepOrder` — the order it answers, and that order's `state`.
+  - `stepOrder` — the order it answers, and that order's `state`;
+  - `verifySignedEvent`, `checkStatement` and `decodeReview` — `verified`. An answer whose `kind` is
+    `not_checked` is `ok` and verified nothing;
+  - `checkReviewStatementMessage` and `checkBillStatement` — `valid`.
 - **Some answers are not objects.** `listingActivity` and `bidActivity` answer a string (`ACTIVE`,
   `EXPIRED` or `CANNOT_SAY`). `matchesBoard` answers a boolean. `capabilities` answers the
   statement described [below](#what-nenya-does-not-check). `sealAsync` and `openAsync` return
@@ -169,8 +173,9 @@ These rules come from decision **P**:
 - **Builders sign nothing.** A `build…` call returns an unsigned event in `event`. Your client
   signs a public event and publishes it. A private-channel event goes through `seal` or
   `sealAsync` instead, which ask your signer to sign the seal.
-- **Some values are handles.** `JsRumor`, `JsOrder`, `JsSettlement` and `JsAcceptedRequest` come only
-  from the library's own answers. Pass them back as they are. Your client cannot construct them.
+- **Some values are handles.** `JsRumor`, `JsOrder`, `JsSettlement`, `JsAcceptedRequest` and
+  `JsReviewStatement` come only from the library's own answers. Pass them back as they are. Your
+  client cannot construct them.
 
 ---
 
@@ -507,6 +512,155 @@ fee recipient that is not also the provider is not told.
 
 ---
 
+## Reviews
+
+Reviews are optional (§19). After an order, the buyer and the provider can each publish one review of
+the other: one to five stars and optional text, in a `kind:31555` event. For each review the reviewer
+chooses a mode. A `NAMED` review is signed by the reviewer's own key, and the public learns that the
+two traded. An `ANONYMOUS` review is signed by a key made for that one order, and the public learns
+only who was reviewed. A client that does not offer reviews needs none of this section: an older
+reader treats a `type=7` as an unknown type and ignores it (§7.4).
+
+The library builds the messages and the statements, checks what arrives, verifies reviews and counts
+them. Your client makes the keys and salts, signs, sends, publishes and fetches.
+
+Each party makes two values for each order (§19.1):
+
+- a review key: a new secp256k1 key pair for this order and this party. The buyer's public key is
+  called R and the provider's Q. Keep the secret key in your client. Its backup is the secret key as
+  64 lowercase hex characters, encrypted with NIP-44 from the user's own key to that same key: ask
+  the user's signer to encrypt it. That is the only time the secret key leaves your client. The
+  backup travels with the public key, so the user can recover the secret on another device. Only the
+  user can decrypt it.
+- a salt: 32 bytes from a secure random source, as 64 lowercase hex characters.
+
+Store both per order and per role, so a browser that holds a buyer account and a provider account
+keeps them apart. A statement is an event the subject signs with its own key: build it, have the
+user's signer sign it, and keep the signed event as JSON with exactly the fields `id`, `pubkey`,
+`created_at`, `kind`, `tags`, `content` and `sig`. A statement is never published on its own. Do not
+ask a signer for standing permission to sign `kind:20404` events; a signer that shows the event's
+`alt` text tells the user what the statement allows (§19.3).
+
+An order paid with a test or simulated payment is not a real trade. Do not offer a review of it.
+
+1. **Offer the review values** (§19.2). The provider makes Q, its backup (encrypted by the user's
+   signer, as above) and a salt, and builds the two rows with `reviewKeyTags`, giving its own key
+   and the buyer's key, the proposal's author. It is refused for a key or salt that is not 64
+   lowercase hex characters, an empty backup, and a key equal to either party's key. Add the rows to the envelope's `extraTags` when building the acceptance
+   with `buildAgreementAgainst`, then seal and send it. The rows are not terms and do not change the
+   acceptance check (§7.6).
+
+   Calls: `reviewKeyTags`, `buildAgreementAgainst`, `seal`.
+2. **Send the buyer's statement** (§19.2, §19.3). Once the buyer's order is `accepted`, the buyer reads
+   Q and the provider's salt off the acceptance with `readReviewKeyTags`, giving the provider's key
+   and its own. Use them only when its `kind` is `carried`, and ignore its `backup`, which is the
+   provider's. The buyer makes R, its backup (encrypted by the user's signer, as above) and a salt,
+   builds the order statement with `buildOrderStatement`, has it signed with its own key, and builds
+   the `type=7` with `buildReviewStatementMessage` from R, the backup, the salt and the signed
+   statement. Seal and send
+   it to the provider. Send at most one for an order, and none for an order the buyer cancelled. It
+   moves no order (§11.2).
+
+   Calls: `readReviewKeyTags`, `buildOrderStatement`, `buildReviewStatementMessage`, `seal`.
+3. **Check the buyer's statement** (§19.2). The provider opens the `type=7` and checks it with
+   `checkReviewStatementMessage`, giving the proposal it kept, its own key, Q and its salt. Use the
+   first one whose answer is `valid` and ignore any later one. Keep its `buyerReviewKey`, its
+   `buyerSalt` and its `statement`. `decodeReviewStatementMessage` reads the message without checking
+   it, for display only.
+
+   Calls: `open`, `checkReviewStatementMessage`, `decodeReviewStatementMessage`.
+4. **Put the bill statement on the bill** (§19.2, §19.3). With a valid `type=7`, the provider builds
+   the bill statement with `buildBillStatement` from its own key, the invoice of its payment request,
+   and the buyer's review key, salt and key. It reads the payment hash off the invoice. The provider
+   has it signed with its own key, reads the signed JSON back with `checkStatement`, and turns the
+   `statement` it answers into a row with `reviewStatementTag`. Add the row to the envelope's
+   `extraTags` when building the `payee=provider` request with `buildPaymentRequest`, then seal and
+   send it. Without a valid `type=7`, the provider can tell the user it will not be able to review the
+   buyer, and sends the request without the row. Never hold the request back for that reason.
+
+   Calls: `buildBillStatement`, `checkStatement`, `reviewStatementTag`, `buildPaymentRequest`, `seal`.
+5. **Check the bill before paying** (§19.2). Before showing the pay form, a buyer that sent a `type=7`
+   checks the provider's request with `checkBillStatement`, giving the proposal and the acceptance it
+   kept, the provider's key as in step 5 of [One trade, in order](#one-trade-in-order), R and its
+   salt. Unless the answer is `valid`,
+   tell the user before payment that this order cannot be reviewed. An `absent` answer means the
+   request carries no statement. Keep the `statement` of a `valid` answer.
+
+   Calls: `open`, `checkBillStatement`.
+6. **Write the review** (§19.4, §19.8). A buyer can review once its order is `paid`, and in every later
+   state; a free order has no bill, so its buyer cannot review the provider. A provider can review
+   from the time it holds a valid `type=7`, in every later state, `cancelled` included. Build the
+   review with `buildReview`: the `statement` from step 3 or 5, the mode token `NAMED` or `ANONYMOUS`,
+   the stars, the text and the clock reading. A review of a provider also takes the preimage of the
+   paid invoice. A named review also takes the reviewer's own key and its own salt. Pass the order
+   id, the listing coordinate and the listing title as `forbidden`, so text that contains one of them
+   is refused, as text containing an invoice is. For an anonymous review, also pass the reviewer's
+   own key, as hex and as npub. The review's `created_at` is the start of the UTC day, which
+   `reviewCreatedAt` answers on its own. Sign a named review with the user's own key. Sign an
+   anonymous review in your client with the review key's secret: a BIP-340 signature over the event
+   id that `unsignedJson()` carries. Never ask the user's signer to sign with that secret.
+
+   Calls: `buildReview`, `reviewCreatedAt`.
+7. **Publish the review** (§19.9). Check the signed review with `decodeReview` first; publish it only
+   when its `kind` is `review`. Publish a named review to the reviewer's write relays, the subject's
+   read relays (NIP-65) and your default relays. Publish an anonymous review, and every later version
+   of it, after a random delay of 1 to 48 hours, over a new relay connection that does not
+   authenticate (NIP-42) and carries nothing else, one review per connection, to the subject's read
+   relays and your default relays. Do not send it through the user's own relays or local store, and
+   add no `client` tag. Keep the queue of waiting anonymous reviews in your client's own storage, as
+   the inputs of step 6 rather than signed events: build, sign and check each one only when its delay
+   has passed, so its `created_at` is the day it is published, not the day it was written.
+
+   Calls: `decodeReview`.
+8. **Edit, withdraw or change the mode** (§19.7). An edit is a new version built with `buildReview`
+   from the same statement, mode, key and salt, with the earlier version's `created_at` as
+   `previousSeconds`. To get the statement back, read the `review_statement` of the earlier version
+   with `checkStatement`. A withdrawal is built with `buildReviewWithdrawal`, giving the subject, the
+   key that signed the review and the earlier `created_at`, and is signed and published the same way.
+   To change a named review to an anonymous one, withdraw the named one first. Warn the user before
+   either change of mode: a named review ties the reviewer to its review key, and copies of a
+   withdrawn review can remain. A reviewer has one named review of each person: a named review of a
+   later order with the same person replaces the earlier one, so tell the user before publishing it.
+
+   Calls: `buildReview`, `checkStatement`, `buildReviewWithdrawal`.
+9. **Fetch and count** (§19.6, §19.9). Fetch reviews from your default relays and the subjects' read
+   relays with the filter `{"kinds": [31555], "#p": [...], "#t": ["nenya"]}`. Pass every event a
+   subject has, as JSON, to `scoreReviews`, with the keys the user muted. The score is
+   `named.total.points`, shown with `named.total.count`. Show the `anonymous` tallies apart and never
+   add them to the score. `counted` lists the reviews that count, each with its `mode` and `role`;
+   `notChecked` counts the events whose signatures got no verdict. With no `verifySchnorr` in the
+   environment, nothing counts. Show a subject's reviews only from `counted`: a review read on its own
+   with `decodeReview` can be an older version that a newer version or a withdrawal replaced (§19.6).
+   `verifySignedEvent` checks the id and signature of any other signed event the same way.
+
+   Calls: `scoreReviews`, `decodeReview`, `verifySignedEvent`.
+10. **Recover on a new device** (§19.1). Replay the sealed messages. The provider opens its own copy of
+    its acceptance, and the buyer its own copy of its `type=7`, and each reads its review key, backup
+    and salt with `readReviewKeyTags`. Decrypt the backup with NIP-44 from the user's own key to get
+    the secret key. Run step 3's or step 5's check again on the replayed messages to get the statement
+    back. The buyer gets the preimage back from its own copy of its receipt (`kind:17`): it is the
+    fourth element of the receipt's `payment` tag (§9.2).
+
+    Calls: `open`, `readReviewKeyTags`, `checkReviewStatementMessage`, `checkBillStatement`.
+
+If your client offers reviews, the specification (§13) requires it to surface these residual risks as
+well. No check in the library removes any of them:
+
+- a person can review themselves from extra accounts, in either mode, and only a named review lets a
+  reader weigh who wrote it
+- the person reviewed knows who wrote a review of them, an anonymous one included, and could prove it
+- a review of a provider publishes the payment hash and preimage of the buyer's payment, which wallet
+  providers and the Lightning nodes that carried the payment can match to that payment, and from
+  which the payer's wallet provider can learn which node belongs to the provider's key
+- people who saw the public bids on a listing may guess who wrote a review and what the order was
+- a review's day is public, and relays see when it arrives and from which network address
+- a named review shows that its author and the person reviewed traded, and on which day, which
+  narrows who wrote an anonymous review of its author
+- a fee recipient holds the `type=1` of each order it takes a fee on (§8.7) and can match an
+  anonymous review's subject and day to those orders
+
+---
+
 ## What Nenya does not check
 
 `capabilities()` answers the library's own statement (§17) of each conformance item: whether it is
@@ -520,9 +674,10 @@ reports what that party verified, not whether the file was delivered.
 Some results also report what was not done on that call. For example, `seal`'s answer carries
 `notPerformedHere`, naming any signature check your environment could not perform. Show those, too.
 
-`capabilities()` also answers `openItems`. Each is an open question of NENYA-1 (§16.2, `OPEN-4` to
-`OPEN-7`) that the library leaves unsupported: its `status` is `UNSUPPORTED`, and its `note` says
-what the library does instead. Show them to your user rather than choosing a value for any of them.
+`capabilities()` also answers `openItems`. Each is an open question of NENYA-1 (§16.2, `OPEN-4`,
+`OPEN-5` and `OPEN-7`) that the library leaves unsupported: its `status` is `UNSUPPORTED`, and its
+`note` says what the library does instead. Show them to your user rather than choosing a value for
+any of them.
 
 The specification (§13) requires these residual risks to be surfaced. The library has no screen, so
 showing them to your user is your client's job. No check in the library removes any of them:
@@ -590,4 +745,20 @@ Every function the JavaScript build exports, each listed once. The parameters an
 - `stepOrderWithRelease` — applies a received release to an order, read from the message, so the order records §10.3's check that it names this order (§10.3, §11.2).
 - `proposalForFeeRecipient` — gives the buyer the order's proposal, unchanged, to seal to the fee recipient once the order is committed, and the fee recipient's key read from the fee term (§8.7).
 - `buildFeeRequestFromProposal` — builds the fee recipient's payment request from the proposal the buyer sent it, with the order, the terms and the buyer's key to seal it to read from that proposal (§8.6, §8.7).
+- `verifySignedEvent` — checks a signed event's id and its signature through your verifier (§4.1, §19.5).
+- `buildBillStatement` — builds the provider's unsigned bill statement, `kind:20404`, its payment hash read off the invoice (§19.3).
+- `buildOrderStatement` — builds the buyer's unsigned order statement, `kind:20404` (§19.3).
+- `checkStatement` — reads a signed statement strictly and checks its signature (§19.3).
+- `buildReviewStatementMessage` — builds the buyer's review statement rumor, `kind:16` `type=7` (§19.2).
+- `decodeReviewStatementMessage` — reads a review statement from an opened rumor, without checking it (§19.2).
+- `checkReviewStatementMessage` — the provider's check of the buyer's `type=7` (§19.2).
+- `checkBillStatement` — the buyer's check of the statement on the provider's `type=2`, before paying (§19.2).
+- `readReviewKeyTags` — reads a review key, its backup and a salt off a `type=3` acceptance or a `type=7` (§19.1, §19.2).
+- `reviewKeyTags` — builds the provider's `review_key` and `review_salt` rows for its acceptance (§19.2).
+- `reviewStatementTag` — builds the provider's `review_statement` row for its payment request (§19.2).
+- `buildReview` — builds an unsigned review, `kind:31555`, named or anonymous (§19.4).
+- `buildReviewWithdrawal` — builds an unsigned withdrawal of a review (§19.7).
+- `reviewCreatedAt` — a review's `created_at`: the start of the UTC day, or one second after the version it replaces (§19.8).
+- `decodeReview` — verifies one review (§19.5).
+- `scoreReviews` — selects and counts a subject's reviews, named and anonymous apart (§19.6).
 - `capabilities` — the library's own statement of what it does and does not check (§17).

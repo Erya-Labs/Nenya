@@ -54,7 +54,7 @@ public enum class RumorKind(
 }
 
 /**
- * §7.4's six `kind:16` `type` values, plus the sink §7.4 requires for a seventh.
+ * §7.4's `kind:16` `type` values, plus the sink §7.4 requires for any other number.
  *
  * ### The sink is the only new member of the vocabulary
  *
@@ -65,7 +65,7 @@ public enum class RumorKind(
  * can emit one. A sentinel number would put an invented `type` within reach of anything that writes
  * a `["type", ...]` tag, which is the mapping §7.4 forbids with extra steps.
  *
- * The six numbers come from [NenyaKind.OrderMessageType] and are not written here, for the reason
+ * The numbers come from [NenyaKind.OrderMessageType] and are not written here, for the reason
  * [RumorKind] gives. The **names** are this package's own — §7.4's Name column is prose
  * ("status update") rather than an identifier — and the set of `type` numbers is held **equal** to
  * the second of §7.4's two tables, parsed at test time.
@@ -100,6 +100,12 @@ public enum class OrderMessageKind(
     PRIVATE_BID(NenyaKind.OrderMessageType.PRIVATE_BID),
 
     /**
+     * `7` — review statement, from the buyer to the provider (§19). A Nenya extension that
+     * advances no state; an implementation without §19 reads it as [UNKNOWN] and ignores it.
+     */
+    REVIEW_STATEMENT(NenyaKind.OrderMessageType.REVIEW_STATEMENT),
+
+    /**
      * §7.4's required treatment of a `type` this implementation does not implement.
      *
      * Carries no [type], so it has no wire form and nothing here can emit it — the same shape, and
@@ -108,14 +114,16 @@ public enum class OrderMessageKind(
     UNKNOWN(type = null);
 
     /**
-     * §7.4's collision rule: `type=5` and `type=6` "are Nenya's own assignments in a vocabulary
-     * Nenya does not own, so a future GammaMarkets `type=5` or `type=6` could collide. The
-     * `["nenya", "1"]` tag is what disambiguates."
+     * §7.4's collision rule: `type=5`, `type=6` and `type=7` are Nenya's own assignments in a
+     * vocabulary Nenya does not own, so a future GammaMarkets message with the same number could
+     * collide. The `["nenya", "1"]` tag is what disambiguates.
      *
-     * For those two and only those two, a `nenya` version this implementation does not implement is
-     * a message that MUST NOT be interpreted as a delivery commitment or a bid.
+     * For those three and only those three, a `nenya` version this implementation does not
+     * implement is a message that MUST NOT be interpreted as a delivery commitment, a bid or a
+     * review statement.
      */
-    public val versionDisambiguated: Boolean get() = this == DELIVERY_COMMITMENT || this == PRIVATE_BID
+    public val versionDisambiguated: Boolean
+        get() = this == DELIVERY_COMMITMENT || this == PRIVATE_BID || this == REVIEW_STATEMENT
 
     /**
      * Whether §7.4 requires an `order` tag on a `kind:16` of this type.
@@ -245,6 +253,28 @@ public object ChannelTags {
      * [AMOUNT_MSAT], and never as the price.
      */
     public const val AMOUNT: String = "amount"
+
+    /**
+     * §19's `["review_key", "<K>", "<backup>"]`: the sender's per-order review key, 64 lowercase
+     * hex characters, then a NIP-44 ciphertext of its secret addressed to the sender's own key.
+     *
+     * Carried by the buyer's `type=7`, and optionally by the provider's `type=3` acceptance. Never
+     * on a `type=1`, which §8.7 forwards to the fee recipient. Not a §7.6 term.
+     */
+    public const val REVIEW_KEY: String = "review_key"
+
+    /**
+     * §19's `["review_salt", "<salt>"]`: 32 random bytes as 64 lowercase hex characters, sent only
+     * to the counterparty, beside [REVIEW_KEY]. Published only by a named review.
+     */
+    public const val REVIEW_SALT: String = "review_salt"
+
+    /**
+     * §19's `["review_statement", "<JSON>"]`: a signed `kind:20404` statement in §7.1's object
+     * form. On the buyer's `type=7` it is an order statement; on the provider's `payee=provider`
+     * `type=2` it is a bill statement.
+     */
+    public const val REVIEW_STATEMENT: String = "review_statement"
 
     /**
      * §7.4's `order` tag for [id], in §4.3's canonical lowercase hex.

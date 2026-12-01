@@ -638,6 +638,27 @@ public sealed interface OrderEvent {
     }
 
     /**
+     * `kind:16` `type=7` — a review statement (§19). **Advances nothing, in any state, from any
+     * key** (§11.2).
+     *
+     * It carries the buyer's review key, salt and signed order statement, which only the provider's
+     * review check reads. It is not an acceptance, a cancellation or evidence of anything, and it
+     * is modelled here so that rule is executable.
+     */
+    public class ReviewStatement(
+
+        /** Whose key sealed it. It changes nothing whoever sent it. */
+        public val from: Party,
+
+        override val createdAt: Long? = null,
+    ) : Rumor {
+
+        init {
+            requireNonNegativeCreatedAt(createdAt)
+        }
+    }
+
+    /**
      * The receipts (`kind:17`) this library has **verified for itself**, per §9.2.
      *
      * Local rather than a [Rumor] on purpose. A `kind:17` arrives over the wire, but what this

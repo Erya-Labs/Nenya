@@ -46,6 +46,7 @@ import dev.eryalabs.nenya.tag.TagWriter
 import dev.eryalabs.nenya.wire.CheckedEvent
 import dev.eryalabs.nenya.wire.EventId
 import dev.eryalabs.nenya.wire.EventJson
+import dev.eryalabs.nenya.wire.SignedEvent
 import dev.eryalabs.nenya.wire.WireEvent
 import java.lang.reflect.InvocationTargetException
 import kotlin.test.Test
@@ -244,6 +245,22 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
                     add { EventJson.read(text); Unit }
                     if (emitted != null) {
                         add { EventJson.read(emitted.replace(CONTENT_OPENS, CONTENT_OPENS + text)); Unit }
+                    }
+                }
+            }
+        },
+        // §19's signed-event check reads the same object form, so it is fed the same two shapes as
+        // `read`: the bare hostile string, and this library's own emission with the string spliced
+        // into `content`. It answers by value, so every call must return rather than throw.
+        Target("SignedEvent.verify", Needs.EVENT) { c ->
+            val emitted = runCatching {
+                EventJson.writeUnsigned(c.event!!, EventId.of(c.event))
+            }.getOrNull()
+            c.strings.flatMap { text ->
+                buildList<() -> Unit> {
+                    add { SignedEvent.verify(text); Unit }
+                    if (emitted != null) {
+                        add { SignedEvent.verify(emitted.replace(CONTENT_OPENS, CONTENT_OPENS + text)); Unit }
                     }
                 }
             }
@@ -601,7 +618,7 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
     fun `every published rumor decode is swept, and nothing else is`() {
         val reflected = reflectedRumorDecoders()
 
-        assertEquals(7, reflected.size, "§7 has seven decoders over a bound rumor: $reflected")
+        assertEquals(8, reflected.size, "§7 and §19 have eight decoders over a bound rumor: $reflected")
         assertEquals(emptySet(), rumorDecodeGap(rumorDecoders.map { it.label }.toSet()))
     }
 
@@ -967,7 +984,11 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
                     { dev.eryalabs.nenya.channel.FeeRecipientCopy.of(orders.getValue(OrderState.COMMITTED), chain.proposal, v); Unit }
                 }
             },
-        )
+        ) +
+            // §19's review package: the preimage check, and the keys, salts, statements and reviews a
+            // counterparty or a relay hands a client, swept through `ReviewSweepCalls`, whose own file
+            // keeps this one's imports, and so its pinned lines, unchanged.
+            ReviewSweepCalls.targets().map { (label, calls) -> MoneyTarget(label) { m -> calls(m.values) } }
     }
 
     /** The money-path sweep's harness: each target over [moneyInputs], every call through [problemWith]. */
@@ -1027,7 +1048,7 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
     }
 
     /**
-     * Every published function or constructor in the five money packages taking a `String`, a
+     * Every published function or constructor in the six money-path packages taking a `String`, a
      * `ByteArray` or a `List<String>` is swept or pinned exempt with a reason — the swept set plus
      * [MONEY_EXEMPT] **equals** the reflected one, and the two are disjoint.
      */
@@ -1070,7 +1091,7 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
 
     /**
      * Every public method and every JVM-public constructor — the synthetic ones included, since a Java
-     * client reaches those — in the five money packages with a parameter of one of [MONEY_SHAPES].
+     * client reaches those — in the six money-path packages with a parameter of one of [MONEY_SHAPES].
      */
     private fun reflectedMoneyEntryPoints(): Set<String> {
         val found = mutableSetOf<String>()
@@ -1115,6 +1136,7 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
         "dev.eryalabs.nenya.delivery",
         "dev.eryalabs.nenya.order",
         "dev.eryalabs.nenya.channel",
+        "dev.eryalabs.nenya.review",
     )
 
     /** The three parameter shapes a counterparty's value reaches these packages in, by generic type name. */
@@ -1154,6 +1176,10 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
         "RumorWriter.privateBid" to "a writer: takes values the client writes itself (ChannelStructureTest's category 6)",
         "RumorWriter.commitment" to "a writer: takes values the client writes itself (ChannelStructureTest's category 6)",
         "RumorWriter.release" to "a writer: takes values the client writes itself (ChannelStructureTest's category 6)",
+        "RumorWriter.reviewStatement" to "a writer: takes values the client writes itself (ChannelStructureTest's " +
+            "category 6)",
+        "ReviewStatementMessage.<init>" to "internal: its one caller is ReviewStatementMessage.decode, which the rumor " +
+            "sweep sweeps",
         "ListingOrderWriter.proposal" to "a writer: takes values the client writes itself (ChannelStructureTest's " +
             "category 6)",
         "AttributedRumor\$Companion.attribute" to "swept by the rumor sweep (T64), under every hostile string as the " +
@@ -1167,5 +1193,5 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
         "DeliveryCommitmentMessage.<init>" to "internal: its one caller is DeliveryCommitmentMessage.decode, which the " +
             "rumor sweep sweeps",
         "FeeRecipientCopy.<init>" to "internal: its one caller is FeeRecipientCopy.of, swept here (T86)",
-    )
+    ) + ReviewSweepCalls.EXEMPT
 }

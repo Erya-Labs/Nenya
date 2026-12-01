@@ -13,6 +13,7 @@ import dev.eryalabs.nenya.order.OrderStatusCodec
 import dev.eryalabs.nenya.order.OrderTerms
 import dev.eryalabs.nenya.seam.OrderId
 import dev.eryalabs.nenya.tag.ItemRef
+import dev.eryalabs.nenya.tag.NenyaKind
 import dev.eryalabs.nenya.tag.PubkeyRef
 import dev.eryalabs.nenya.tag.TagException
 import dev.eryalabs.nenya.tag.TagRejection
@@ -239,9 +240,10 @@ public sealed interface RumorBuild {
  * 4. §10.1's key-absence rule, checked over the extra tags as well as over the rows: a commitment
  *    MUST NOT carry `decryption-key` or `decryption-nonce` and the builders must not be the way
  *    around it ([ChannelRejection.COMMITMENT_CARRIES_KEY]).
- * 5. §7.4's `order` prohibition on a `type=6`, likewise checked over the extra tags, because the
- *    entry point takes no order id and an extension tag is the only way one could arrive
- *    ([ChannelRejection.FORBIDDEN_ORDER_TAG]).
+ * 5. §7.5's prohibition of `review_key` and `review_salt` on a `type=1`
+ *    ([ChannelRejection.REVIEW_TAG_ON_PROPOSAL]), and §7.4's `order` prohibition on a `type=6`,
+ *    likewise checked over the extra tags, because neither entry point takes such a value and an
+ *    extension tag is the only way one could arrive ([ChannelRejection.FORBIDDEN_ORDER_TAG]).
  * 6. A row this writer spells handed in as an extra tag: a second occurrence where the message
  *    really would carry two ([ChannelRejection.DUPLICATE_TAG]), and
  *    [ChannelRejection.ROW_IS_NOT_AN_EXTENSION] where it would carry one.
@@ -391,6 +393,21 @@ public object RumorWriter {
             ChannelVocabulary.ORDER,
             ChannelVocabulary.COUNTERPARTY,
             ChannelVocabulary.VERSION,
+        ),
+    )
+
+    /**
+     * A `type=7` review statement (§19): §7.4's envelope tags first, then the three §19 tags.
+     */
+    public val REVIEW_STATEMENT_TAG_ORDER: List<String> = readOnlyListOf(
+        listOf(
+            ChannelVocabulary.ORDER,
+            ChannelVocabulary.TYPE,
+            ChannelVocabulary.COUNTERPARTY,
+            ChannelVocabulary.VERSION,
+            ChannelTags.REVIEW_KEY,
+            ChannelTags.REVIEW_SALT,
+            ChannelTags.REVIEW_STATEMENT,
         ),
     )
 
@@ -660,6 +677,75 @@ public object RumorWriter {
         ),
         envelope,
     )
+
+    /**
+     * §19's `kind:16` `type=7` review statement, from the buyer to the provider. It advances no
+     * state.
+     *
+     * The app sends it only after the order reached ACCEPTED on a `type=3` that carried the
+     * provider's review key and salt, at most once per order, and never for an order the buyer
+     * cancelled. Those are the app's rules; this writer builds the message.
+     *
+     * The §19 values are checked after every envelope rule, on a message that would otherwise have
+     * been built, and refused as [ChannelRejection.MALFORMED_REVIEW_TAG] naming the tag:
+     *
+     * @param reviewKey the buyer's review key R, 64 lowercase hex characters.
+     * @param reviewKeyBackup a NIP-44 ciphertext of R's secret, addressed to the buyer's own key, so
+     *   a new device can recover it. Not empty. Its contents are not read here.
+     * @param reviewSalt the buyer's salt, 64 lowercase hex characters.
+     * @param statement the buyer-signed order statement in §7.1's object form, as
+     *   `EventJson.writeSigned` emits it. Must read as a signed `kind:20404` event within §4.3's
+     *   per-tag-value bound; its closed shape and signature are the provider's to check.
+     */
+    public fun reviewStatement(
+        envelope: RumorEnvelope,
+        order: OrderId,
+        reviewKey: String,
+        reviewKeyBackup: String,
+        reviewSalt: String,
+        statement: String,
+    ): RumorBuild {
+        val build = assemble(
+            Message(
+                kind = RumorKind.ORDER_MESSAGE,
+                type = OrderMessageKind.REVIEW_STATEMENT,
+                order = order,
+                tagOrder = REVIEW_STATEMENT_TAG_ORDER,
+                required = ReviewStatementMessage.requiredTags(),
+                rows = mapOf(
+                    ChannelTags.REVIEW_KEY to listOf(listOf(ChannelTags.REVIEW_KEY, reviewKey, reviewKeyBackup)),
+                    ChannelTags.REVIEW_SALT to listOf(listOf(ChannelTags.REVIEW_SALT, reviewSalt)),
+                    ChannelTags.REVIEW_STATEMENT to listOf(listOf(ChannelTags.REVIEW_STATEMENT, statement)),
+                ),
+            ),
+            envelope,
+        )
+        if (build !is RumorBuild.Built) return build
+        if (!ReviewStatementMessage.isLowerHex64(reviewKey) || reviewKeyBackup.isEmpty()) {
+            return refusal(
+                ChannelRejection.MALFORMED_REVIEW_TAG,
+                ChannelTags.REVIEW_KEY,
+                "§19 fixes the review key as 64 lowercase hex characters, followed by a non-empty " +
+                    "backup ciphertext",
+            )
+        }
+        if (!ReviewStatementMessage.isLowerHex64(reviewSalt)) {
+            return refusal(
+                ChannelRejection.MALFORMED_REVIEW_TAG,
+                ChannelTags.REVIEW_SALT,
+                "§19 fixes the salt as 32 bytes in 64 lowercase hex characters",
+            )
+        }
+        if (!ReviewStatementMessage.isSignedStatementJson(statement)) {
+            return refusal(
+                ChannelRejection.MALFORMED_REVIEW_TAG,
+                ChannelTags.REVIEW_STATEMENT,
+                "§19 carries a signed kind:${NenyaKind.STATEMENT} event in §7.1's object form here, " +
+                    "within §4.3's per-tag-value bound, and this value is not one",
+            )
+        }
+        return build
+    }
 
     // ---------------------------------------------------------------------------------------------
     // Assembly, shared by every entry point above.
@@ -1027,6 +1113,18 @@ public object RumorWriter {
                 )
             }
         }
+        if (message.type == OrderMessageKind.PROPOSAL) {
+            val review = REVIEW_TAGS_OFF_A_PROPOSAL.firstOrNull { it in names }
+            if (review != null) {
+                return refusal(
+                    ChannelRejection.REVIEW_TAG_ON_PROPOSAL,
+                    review,
+                    "§7.5: a proposal MUST NOT carry `$review` (§19.2), because §8.7 forwards the " +
+                        "`${ChannelVocabulary.TYPE}=${OrderMessageKind.PROPOSAL.type}` unchanged to the " +
+                        "fee recipient, who could then tie the buyer to its anonymous review",
+                )
+            }
+        }
         if (message.type == OrderMessageKind.PRIVATE_BID && ChannelVocabulary.ORDER in names) {
             return refusal(
                 ChannelRejection.FORBIDDEN_ORDER_TAG,
@@ -1198,6 +1296,10 @@ public object RumorWriter {
             if (name == ChannelVocabulary.AMOUNT_MSAT) add(ChannelVocabulary.AMOUNT)
         }
     }
+
+    /** §7.5's two forbidden §19 tags: a proposal carries neither. */
+    private val REVIEW_TAGS_OFF_A_PROPOSAL: List<String> =
+        listOf(ChannelTags.REVIEW_KEY, ChannelTags.REVIEW_SALT)
 
     /** §10.1's two forbidden tags, in the order §10.1 names them. */
     private val FORBIDDEN_ON_A_COMMITMENT: List<String> =

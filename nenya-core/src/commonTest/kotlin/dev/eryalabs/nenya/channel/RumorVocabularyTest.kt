@@ -160,18 +160,18 @@ class RumorVocabularyTest {
     }
 
     /** §7.4's own two flags, read off the document rather than off this package's opinion. */
-    @JsName("only_the_private_bid_carries_no_order_id_and_only_it_and_the_commitment_are_version_disambiguated")
+    @JsName("only_the_private_bid_carries_no_order_id_and_only_nenya_s_own_types_are_version_disambiguated")
     @Test
-    fun `only the private bid carries no order id, and only it and the commitment are version-disambiguated`() {
+    fun `only the private bid carries no order id, and only Nenya's own types are version-disambiguated`() {
         assertEquals(
             setOf(OrderMessageKind.PRIVATE_BID),
             OrderMessageKind.entries.filterNot { it.carriesOrderId }.toSet(),
             "§7.4: `type=6` is the **only** `type` that carries no `order` tag",
         )
         assertEquals(
-            setOf(OrderMessageKind.DELIVERY_COMMITMENT, OrderMessageKind.PRIVATE_BID),
+            setOf(OrderMessageKind.DELIVERY_COMMITMENT, OrderMessageKind.PRIVATE_BID, OrderMessageKind.REVIEW_STATEMENT),
             OrderMessageKind.entries.filter { it.versionDisambiguated }.toSet(),
-            "§7.4's collision rule is stated over `type=5` and `type=6` and nothing else",
+            "§7.4's collision rule is stated over `type=5`, `type=6` and `type=7` and nothing else",
         )
         assertEquals(
             setOf(RumorKind.CHAT),

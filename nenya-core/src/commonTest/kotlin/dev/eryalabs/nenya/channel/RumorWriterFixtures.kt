@@ -13,6 +13,8 @@ import dev.eryalabs.nenya.order.OrderStatusCodec
 import dev.eryalabs.nenya.order.OrderTerms
 import dev.eryalabs.nenya.oracleSha256
 import dev.eryalabs.nenya.payment.Payee
+import dev.eryalabs.nenya.review.ReviewFixtures
+import dev.eryalabs.nenya.review.ReviewStatements
 import dev.eryalabs.nenya.seam.OrderId
 import dev.eryalabs.nenya.settlement.Bolt11Reference
 import dev.eryalabs.nenya.settlement.PaymentBuild
@@ -101,7 +103,7 @@ internal object RumorWriterFixtures {
     const val CREATED_AT: Long = TagFixtures.CREATED_AT
 
     /**
-     * The eight messages §7.4 lets Nenya v1 emit: four kinds, with the `kind:16` appearing once per
+     * The messages §7.4 lets Nenya v1 emit: four kinds, with the `kind:16` appearing once per
      * emittable `type`.
      *
      * `type=4` is absent and that is §7.4's rule rather than a gap — "Nenya v1 MUST NOT emit
@@ -118,6 +120,7 @@ internal object RumorWriterFixtures {
         COMMITMENT,
         PRIVATE_BID,
         RECEIPT,
+        REVIEW_STATEMENT,
     }
 
     /** Tag names no writer here spells, so §4.3's unknown-tag rule applies to them. */
@@ -174,6 +177,10 @@ internal object RumorWriterFixtures {
         val reference: String? = null,
         val proof: String? = null,
         val medium: PaymentMedium = PaymentMedium.LIGHTNING,
+        val reviewKey: String? = null,
+        val reviewKeyBackup: String? = null,
+        val reviewSalt: String? = null,
+        val statement: String? = null,
     ) {
 
         /** Names the shape and the index, and no value at all (§12 items 1, 2 and 11). */
@@ -252,6 +259,17 @@ internal object RumorWriterFixtures {
                 // §8.4 point 3 makes the `fee` pair REQUIRED on a `payee=fee` request, so the
                 // terms travel with the case rather than being optional on this side.
                 case.terms,
+            ),
+            case,
+        )
+        Shape.REVIEW_STATEMENT -> built(
+            RumorWriter.reviewStatement(
+                case.envelope,
+                requireOrder(case),
+                assertNotNull(case.reviewKey, "$case must carry §19's review key"),
+                assertNotNull(case.reviewKeyBackup, "$case must carry §19's key backup"),
+                assertNotNull(case.reviewSalt, "$case must carry §19's salt"),
+                assertNotNull(case.statement, "$case must carry §19's statement"),
             ),
             case,
         )
@@ -395,6 +413,7 @@ internal object RumorWriterFixtures {
         Shape.PRIVATE_BID -> RumorWriter.PRIVATE_BID_TAG_ORDER
         Shape.PAYMENT_REQUEST -> PaymentWriter.REQUEST_TAG_ORDER
         Shape.RECEIPT -> PaymentWriter.RECEIPT_TAG_ORDER
+        Shape.REVIEW_STATEMENT -> RumorWriter.REVIEW_STATEMENT_TAG_ORDER
     }
 
     /**
@@ -545,6 +564,24 @@ internal object RumorWriterFixtures {
                 ),
             )
         }
+        Shape.REVIEW_STATEMENT -> {
+            val rumor = bound(event)
+            val message = ReviewStatementMessage.decode(rumor)
+            build(
+                Case(
+                    case.shape,
+                    case.index,
+                    envelopeOf(rumor, spelledBy(case.shape)),
+                    message.order,
+                    reviewKey = message.reviewKey,
+                    // The backup is the sender's own and no decoder reports it, so it comes back
+                    // off §4.3's preserved tag.
+                    reviewKeyBackup = rumor.tags.occurrences(ChannelTags.REVIEW_KEY).single()[2],
+                    reviewSalt = message.salt,
+                    statement = message.statement,
+                ),
+            )
+        }
         Shape.RECEIPT -> {
             val rumor = bound(event)
             val message = PaymentReceipt.decode(rumor)
@@ -644,6 +681,21 @@ internal object RumorWriterFixtures {
      */
     fun invoiceFor(index: Int, amount: Msat): Bolt11Reference =
         Bolt11Reference.recognise(SettlementFixtures.invoice(proofFor(index), amount))
+
+    /**
+     * §19's order statement for one case: the template's closed shape, signed under the fake
+     * verifier's scheme by the case's author, so it reads and verifies. Computed, never typed.
+     */
+    fun statementFor(index: Int): String = ReviewFixtures.signed(
+        ReviewFixtures.built(
+            ReviewStatements.order(
+                pubkeyFor(index),
+                keyFor(index + PROVIDER_REVIEW_KEY_OFFSET),
+                keyFor(index + PROVIDER_SALT_OFFSET),
+                pubkeyFor(index + PROVIDER_OFFSET_FOR_STATEMENT),
+            ),
+        ),
+    )
 
     // ---------------------------------------------------------------------------------------------
     // Generation.
@@ -770,6 +822,16 @@ internal object RumorWriterFixtures {
                     invoice = invoiceFor(index, Settlement.expectedAmount(payee, terms.split)),
                 )
             }
+            Shape.REVIEW_STATEMENT -> Case(
+                shape,
+                index,
+                envelope,
+                orderFor(index),
+                reviewKey = keyFor(index + REVIEW_KEY_OFFSET),
+                reviewKeyBackup = "backup-$index-${random.nextInt(9999)}",
+                reviewSalt = keyFor(index + REVIEW_SALT_OFFSET),
+                statement = statementFor(index),
+            )
             Shape.RECEIPT -> {
                 val terms = orderTerms(random, fee)
                 val required = Payee.requiredPayees(terms.split).toList()
@@ -914,4 +976,13 @@ internal object RumorWriterFixtures {
 
     /** Keeps the `item` coordinate's author distinct from both parties. */
     private const val ITEM_OFFSET: Int = 11
+
+    /** Keep §19's generated review keys and salts distinct from each other and from §10.2's keys. */
+    private const val REVIEW_KEY_OFFSET: Int = 1_001
+    private const val REVIEW_SALT_OFFSET: Int = 2_001
+    private const val PROVIDER_REVIEW_KEY_OFFSET: Int = 3_001
+    private const val PROVIDER_SALT_OFFSET: Int = 4_001
+
+    /** The provider an order statement commits to, distinct from the case's own counterparties. */
+    private const val PROVIDER_OFFSET_FOR_STATEMENT: Int = 13
 }

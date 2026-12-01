@@ -14,7 +14,7 @@ library, not an application or a service; `nenya-core` is one reference implemen
 
 ## 0. Status of this document
 
-This is NENYA-1, version `1`, **revision `1.16`** of the Nenya wire format. It is a draft:
+This is NENYA-1, version `1`, **revision `1.17`** of the Nenya wire format. It is a draft:
 nothing in it is deployed, and its reserved identifiers are not registered.
 
 A short non-normative summary is [the overview](NENYA-1-overview.md). The revision history is in
@@ -27,8 +27,9 @@ Where this document and a referenced NIP disagree, the NIP governs the parts it 
 Normative references: [NIP-01][nip01], [NIP-09][nip09], [NIP-11][nip11], [NIP-17][nip17],
 [NIP-19][nip19], [NIP-22][nip22], [NIP-31][nip31], [NIP-40][nip40], [NIP-44][nip44], [NIP-59][nip59],
 [NIP-94][nip94], [NIP-99][nip99], [BIP-340][bip340], [BOLT-11][bolt11], [RFC 2119][rfc2119],
-[RFC 8259][rfc8259] (§4.1 string escaping). Informative: [GammaMarkets market-spec][gamma] (order
-and receipt vocabulary), [NIP-69][nip69]. §14 lists prior art not built on.
+[RFC 8259][rfc8259] (§4.1 string escaping). Informative: [GammaMarkets market-spec][gamma] (order,
+receipt and review vocabulary), [NIP-42][nip42], [NIP-65][nip65], [NIP-69][nip69]. §14 lists prior
+art not built on.
 
 ---
 
@@ -37,7 +38,8 @@ and receipt vocabulary), [NIP-69][nip69]. §14 lists prior art not built on.
 The motivation is in §1 of [the companion](NENYA-1-companion.md).
 
 Nenya specifies only a public board of listings and bids (§5, §6), a private NIP-17 order channel
-(§7), a signed fee term (§8), a payment-evidence rule (§9) and a deliverable hash commitment (§10).
+(§7), a signed fee term (§8), a payment-evidence rule (§9), a deliverable hash commitment (§10) and
+an optional review primitive (§19).
 
 ![One trade, message by message](../docs/trade-sequence.svg)
 
@@ -159,8 +161,11 @@ normalise uppercase on read, except that an uppercase or mixed-case BOLT-11 invo
 BOLT-11 does not impose this rule. A sender lowercases an invoice before placing it in a `payment`
 tag (Appendix C). A pubkey (32-byte x-only), event id, order id, `x` and `ox` are each exactly 64
 hex characters; an implementation MUST reject one of another length rather than pad or truncate it.
-The invoice and preimage are the only exceptions: every other hex value, including `x`, `ox`,
-`decryption-key` and `decryption-nonce`, follows the read rule above.
+Every hex value §19 defines, in a channel message, a `kind:20404` statement or a `kind:31555`
+review, the review's `d` value included, is compared exactly and not normalised; one that is not
+lowercase fails §19's checks, and §19.2 says what then happens to a channel message carrying it.
+The invoice, the preimage and §19's values are the only exceptions: every other hex value,
+including `x`, `ox`, `decryption-key` and `decryption-nonce`, follows the read rule above.
 
 **Timestamps.** Unix seconds: a decimal string in a tag value, a JSON number in `created_at`.
 Implementations MUST reject a timestamp tag value that is not a non-negative decimal integer and
@@ -175,7 +180,8 @@ containing an empty tag array or a non-string or `null` tag element.
 be rejected, not resolved by taking the first, last or smallest.
 
 **Unknown tags.** Unknown tags MUST be ignored on read and MUST be preserved verbatim when an
-implementation round-trips an event it did not author.
+implementation round-trips an event it did not author. A `kind:20404` statement is the exception:
+its tags are closed, and one carrying a tag its §19.3 row does not list MUST be rejected.
 
 **Resource limits.** An implementation MUST bound the size of anything it parses and MUST
 reject, not truncate, input that exceeds a bound. These bounds SHOULD
@@ -239,6 +245,9 @@ Every public Nenya event MUST carry both of:
 
 The `nenya` value is the decimal major version of this document. An implementation MUST ignore a
 public event whose `nenya` version it does not implement.
+
+A `kind:20404` statement (§19.3) is not a public event. It MUST NOT be sent to a relay on its own;
+it travels only inside a `kind:16` rumor or a `kind:31555` review.
 
 ### 4.6 Clocks and deadlines
 
@@ -589,10 +598,12 @@ Rumor kinds:
 | `4` | shipping update | — | **Reserved.** GammaMarkets uses this for physical shipping. Nenya v1 MUST NOT emit `type=4` and MUST ignore it on read. |
 | `5` | delivery commitment | provider | Nenya extension — §10 |
 | `6` | private bid | bidder | Nenya extension — §6.1. The **only** `type` that carries no `order` tag, because no order exists yet. Like `type=4`, it advances no state (§11.2). |
+| `7` | review statement | buyer | Nenya extension — §19.2. OPTIONAL. It advances no state (§11.2). |
 
-An implementation MUST ignore a `type=5` or `type=6` without a `nenya` version it implements and
-MUST NOT interpret it as a delivery commitment or a bid (`OPEN-8`). It MUST ignore a `kind:16` of an
-unimplemented `type` and MUST NOT map an unknown `type` to the nearest known one (§4.3, §11.1).
+An implementation MUST ignore a `type=5`, `type=6` or `type=7` without a `nenya` version it
+implements and MUST NOT interpret it as a delivery commitment, a bid or a review statement
+(`OPEN-8`). It MUST ignore a `kind:16` of an unimplemented `type` and MUST NOT map an unknown `type`
+to the nearest known one (§4.3, §11.1).
 
 Required tags, by rumor kind:
 
@@ -644,6 +655,8 @@ MUST NOT be derived from the coordinate, either pubkey, the price, or the time. 
   MUST reject a proposal that violates this.
 - `fee` (write rule; the §8.1 read rule governs): a proposal MUST NOT carry more than one `fee` tag,
   and SHOULD carry exactly one, as `["fee", "0"]` when no fee applies.
+- A proposal MUST NOT carry `review_key` or `review_salt` (§19.2): §8.7 forwards it to the fee
+  recipient.
 
 #### 7.6 Acceptance
 
@@ -651,7 +664,7 @@ Acceptance is a `type=3` from the provider carrying `["status", "accepted"]`, th
 and `item`, `amount_msat`, `fee` and `deliver_by` byte-identical to the proposal's. An
 implementation MUST NOT treat silence, a `kind:14`, a public event, or a status update with altered
 terms as acceptance. Altered terms make a **counter-proposal**, answered by a new `type=1` with a
-new order id.
+new order id. `review_key` and `review_salt` (§19.2) are not terms and are not compared.
 
 An implementation MUST establish the provider's pubkey independently of the proposal (the author of
 the offer the `item` coordinate names, or the bidder the buyer chose; §5, §6) and MUST NOT read it
@@ -878,7 +891,8 @@ None of the following MUST advance an order's state:
 - any assertion by a signer or transport.
 
 An implementation MAY display any of these, labelled as unverified, and MUST NOT let any of them
-change an order's state.
+change an order's state. The preimage check of a review (§19.5) is not payment evidence and
+advances no order.
 
 ### 9.2 Lightning payment evidence
 
@@ -1134,8 +1148,9 @@ and MUST NOT derive order state from a listing `status`.
 Every unlisted transition MUST be refused. An implementation SHOULD model the transition function
 as total: every (state, event) pair yields a new state or an explicit rejection.
 
-A `kind:16` `type=6` private bid (§6.1) or `kind:14` chat message MUST advance no state, from any
-key, and MUST NOT be treated as acceptance, cancellation or evidence (§7.6, §9.1).
+A `kind:16` `type=6` private bid (§6.1), `kind:16` `type=7` review statement (§19.2) or `kind:14`
+chat message MUST advance no state, from any key, and MUST NOT be treated as acceptance,
+cancellation or evidence (§7.6, §9.1).
 
 The verification window in the second `released → disputed` row is local to each implementation,
 not a wire term like `expiration` or `deliver_by`; different windows are equally conformant.
@@ -1167,7 +1182,7 @@ without escrow and SHOULD make that cap visible. Rationale: §11.4 of
 These requirements are normative.
 
 1. **No identifiers in the payment layer.** An order id, listing coordinate, `d` value, counterparty pubkey, title or value from a personal-data vault MUST NOT appear in a BOLT-11 description, description-hash preimage, LNURL metadata, wallet memo or blob-store filename.
-2. **No identifiers in unencrypted events.** The values in item 1, and any invoice string, MUST NOT appear in a public event; implementations SHOULD check this automatically over every event they can construct.
+2. **No identifiers in unencrypted events.** The values in item 1, and any invoice string, MUST NOT appear in a public event, except as item 12 permits; implementations SHOULD check this automatically over every event they can construct.
 3. **No static payment identifiers.** Each order uses its own invoices (§9.3).
 4. **Separate keys.** The key that signs listings SHOULD NOT receive ecash or zaps; a P2PK receiving key MUST differ from the marketplace identity key.
 5. **No location.** `g` and `location` MUST NOT be emitted (§5.3).
@@ -1177,6 +1192,7 @@ These requirements are normative.
 9. **Minimal relay hints.** Implementations SHOULD keep relay hints in `a`/`p` tags minimal and MUST NOT include one the user marked private.
 10. **No auto-fetch.** An implementation MUST NOT automatically download or render a URL from an unknown counterparty, including image tags, blob URLs and links in `content`.
 11. **No secrets in diagnostics.** Key material, decryption keys, preimages and order ids MUST NOT appear in logs, crash reports, analytics or the string representation of any exposed value.
+12. **Reviews.** A §19 review carries the subject's pubkey, in its tags and its statement, and, when named, has the reviewer's pubkey as its author; item 2 does not forbid these. Its other values are only those §19.3 and §19.4 list: a rating, plain text, a review key, a counterparty commitment, the reviewer's salt in a named review, and, in a review of a provider, the payment hash and preimage of the provider's invoice. Item 2 applies to its text without exception.
 
 ---
 
@@ -1190,6 +1206,21 @@ Implementations MUST surface these residual risks: a paid provider can withhold 
 a buyer can receive the deliverable without paying the fee (§8); a blob host can disappear
 between commitment and download; a partitioned relay set can hide an acceptance; a `kind:5`
 deletion is advisory.
+
+An implementation that offers reviews (§19) MUST also surface these residual risks: a person can
+review themselves from extra accounts, in either mode, and only a named review lets a reader weigh
+who wrote it; the person reviewed knows who wrote a review of them, an anonymous one included, and
+could prove it; a review of a provider publishes the payment hash and preimage of the buyer's
+payment, which wallet providers and the Lightning nodes that carried the payment can match to that
+payment, and from which the payer's wallet provider can learn which node belongs to the provider's
+key; people who saw the public bids on a listing may guess who wrote a review and what the order
+was; a review's day is public, and relays see when it arrives and from which network address; a
+named review shows that its author and the person reviewed traded, and on which day, which narrows
+who wrote an anonymous review of its author; a fee recipient holds the `type=1` of each order it
+takes a fee on (§8.7) and can match an anonymous review's subject and day to those orders.
+
+A review MUST NOT carry a preimage from which a deliverable key is derived. NENYA-1 derives none
+(§10.2).
 
 ---
 
@@ -1219,6 +1250,10 @@ readable fallback; that text is display only (§5.4). A bid's `alt` SHOULD also 
 and delivery terms (§6). Rendering details and the GammaMarkets
 comparison: §15 of [the companion](NENYA-1-companion.md).
 
+A §19 review is a GammaMarkets `kind:31555` with its `rating` tag. Its `d` value
+`p:<pubkey-hex>` is a form GammaMarkets does not define, added beside GammaMarkets' `a:` form,
+whose meaning is unchanged.
+
 ---
 
 ## 16. Decisions — closed and open
@@ -1228,7 +1263,8 @@ The rationale for each entry is in §16 of [the companion](NENYA-1-companion.md)
 ### 16.1 Closed decisions
 
 An implementation MUST implement each decision below as written and MUST NOT expose it as
-configuration, except client-local policy an entry permits (§8.1 fee limit, §6.1 private bidding).
+configuration, except client-local policy an entry permits (§8.1 fee limit, §6.1 private bidding,
+§19 reviews).
 
 #### `OPEN-1` — the request kind number — **CLOSED: `30404`**
 
@@ -1243,10 +1279,15 @@ confirmation floor are in §8.1; signing is in §8.4, display in §8.2.
 
 Public bidding (§6) is the default; private bidding (§6.1) is permitted (§17, item 3).
 
+#### `OPEN-6` — reputation — **CLOSED: an optional review primitive (§19)**
+
+Reviews are GammaMarkets `kind:31555` events, each carrying a statement signed by the person
+reviewed (§19).
+
 ### 16.2 Still open
 
-Each item below is reserved for a human maintainer. Implementations MUST surface `OPEN-4` through
-`OPEN-7` as configuration or as an explicit "unsupported" state, never as a silent default, and
+Each item below is reserved for a human maintainer. Implementations MUST surface `OPEN-4`, `OPEN-5`
+and `OPEN-7` as configuration or as an explicit "unsupported" state, never as a silent default, and
 MUST document the value used.
 `OPEN-8` is covered by §7.4's rule for unknown types; `OPEN-9` carries no implementation duty.
 
@@ -1258,21 +1299,19 @@ Open; see §9.4.
 
 Open. Until resolved, `license` is free text and implementations MUST NOT act on its value.
 
-#### `OPEN-6` — reputation
-
-Open: whether v1 adopts a reputation primitive, and whose.
-
 #### `OPEN-7` — binding the fee invoice to the fee recipient
 
 Open; see §8.7.
 
-#### `OPEN-8` — coordinating the `type=5` and `type=6` assignments
+#### `OPEN-8` — coordinating the `type=5`, `type=6` and `type=7` assignments
 
-Open: upstream coordination only. Both assignments are normative and usable now (§10.1, §6.1).
+Open: upstream coordination only. All three assignments are normative and usable now (§10.1, §6.1,
+§19.2).
 
-#### `OPEN-9` — registering `30404` in the kind registry
+#### `OPEN-9` — registering Nenya's kinds in the kind registry
 
-Open: whether to file a `registry-of-kinds` pull request for `30404`.
+Open: whether to file a `registry-of-kinds` pull request for `30404` and `20404`, and for Nenya's
+use of `31555` (§19).
 
 ### 16.3 Other decisions with known costs
 
@@ -1311,7 +1350,9 @@ An implementation is **NENYA-1 conformant** if it:
 8. implements the state machine as a total function and refuses every unlisted transition
    (§11);
 9. emits none of the identifiers listed in §12 into a payment layer, a public event, or a log;
-10. does none of the things in §14.
+10. does none of the things in §14;
+11. if it offers reviews, writes, verifies and scores them per §19 and shows or counts none without
+    verified signatures.
 
 An implementation MAY omit BIP-340 signature verification and BOLT-11 node-key recovery and is
 still conformant, provided it does not report unverified things as verified. Such an
@@ -1335,11 +1376,398 @@ externally-authored vectors rather than to the implementer's own understanding.
 | BOLT-11 parsing | the BOLT-11 Examples appendix |
 | Preimage verification | invoices with known preimages, **plus** negative controls: wrong preimage, 31-byte preimage, 33-byte preimage, uppercase hex, preimage of the wrong invoice |
 | Fee arithmetic | boundary cases at `bps = 0`, `bps = 10000`, the msat rounding example in §8.3, an overflow probe at the supply cap, and the non-zero-`bps`-but-zero-`fee_msat` case (`bps = 1`, `price_msat = 3000`) |
-| State machine | every legal transition, **and** an enumeration proving every unlisted pair is refused. Include as named cases: a buyer's fee-bearing order reaching `awaiting_payment` and then `paid` (the §8.5 deadlock probe); a provider on the same terms releasing on its own receipt with no fee invoice or fee receipt; a buyer's order holding only the provider's receipt staying in `awaiting_payment`; a buyer's fee-bearing order with no fee request staying `committed` and reaching `cancelled` on its own `type=3`; an order whose `fee_msat` computes to `0` reaching `paid` with no fee invoice (the §8.3 deadlock probe); a `type=1` with no `fee` tag opening at zero fee; a `type=6` and a `kind:14` each advancing nothing from every state; an order in `released` whose served blob was refused for its length — which is no hash mismatch (§10.4) — reaching `disputed` at the verification deadline, probed one second before the deadline, at it exactly, and one second after; the same order under each fallback anchor in turn, with the candidate deadlines chosen so that anchoring on the wrong one would be visible; and an order with no clock reading at `paid`, none at release and no `deliver_by`, reporting that it has no deadline to check rather than that it is pending |
+| State machine | every legal transition, **and** an enumeration proving every unlisted pair is refused. Include as named cases: a buyer's fee-bearing order reaching `awaiting_payment` and then `paid` (the §8.5 deadlock probe); a provider on the same terms releasing on its own receipt with no fee invoice or fee receipt; a buyer's order holding only the provider's receipt staying in `awaiting_payment`; a buyer's fee-bearing order with no fee request staying `committed` and reaching `cancelled` on its own `type=3`; an order whose `fee_msat` computes to `0` reaching `paid` with no fee invoice (the §8.3 deadlock probe); a `type=1` with no `fee` tag opening at zero fee; a `type=6`, a `type=7` and a `kind:14` each advancing nothing from every state; an order in `released` whose served blob was refused for its length — which is no hash mismatch (§10.4) — reaching `disputed` at the verification deadline, probed one second before the deadline, at it exactly, and one second after; the same order under each fallback anchor in turn, with the candidate deadlines chosen so that anchoring on the wrong one would be visible; and an order with no clock reading at `paid`, none at release and no `deliver_by`, reporting that it has no deadline to check rather than that it is pending |
+| Reviews (§19) | a named and an anonymous review of a provider and of a buyer, signed by keys the implementation under test does not hold; plus negative controls, each neither shown nor counted: a bad signature on the review and on its statement, and each with no signature verdict; a wrong preimage, an uppercase preimage, and a `preimage` tag in a review of a buyer; a statement with an extra, missing or reordered tag, a `created_at` other than `0`, non-empty `content`, or a JSON value over §4.3's tag-value bound; an uppercase `d` value; a review key equal to the subject; a named review with a wrong salt, and an anonymous review carrying a `salt`; two `thumb` ratings, and the value `"0.3"`. For the score: a newer withdrawal hiding an older review; a newer copy with a bad signature hiding nothing; two reviews over one statement counted once, the named one kept; a named review over a second statement the subject signed for the same review key, displacing nothing; a named review by a muted author, whose anonymous review over the same statement is not counted either. In the channel: an acceptance sealed by a key other than the provider's, a `type=7` sealed by a key other than the buyer's, and a bill statement naming another payment hash, each failing §19.2's checks |
 
 Vectors that only prove the happy path prove very little. Every check above whose failure
 would cost a user money SHOULD have a negative control demonstrating that the check rejects
 what it must reject.
+
+---
+
+## 19. Reviews
+
+This section is OPTIONAL. An implementation that offers reviews MUST implement it as written
+(§16.1, §17 item 11).
+
+After an order, its buyer and its provider can each publish a review of the other: one to five
+stars and optional text, in a GammaMarkets `kind:31555` event (§15). The *subject* is the person a
+review is about; the *reviewer* is its author. Every review carries a *statement*: a `kind:20404`
+event, signed by the subject and given to the reviewer in the order channel, that lets the holder of
+one review key review the subject. For each review, the reviewer chooses one of two modes:
+
+- **Named** — signed by the reviewer's own key. The public learns that the two traded and which of
+  them was the provider, but not the listing, amount, order id or invoice.
+- **Anonymous** — signed by the reviewer's review key (§19.1). The public learns who was reviewed,
+  and in which role, but not by whom. Anonymous reviews are counted apart from the score (§19.6).
+
+A review of a provider also carries the payment hash and preimage of the buyer's payment, as proof
+that the reviewer paid. §13 lists what reviews leave exposed.
+
+### 19.1 Values
+
+Each party makes two values for each order:
+
+- **Review key** — a secp256k1 key pair generated for that order and that party alone. Its x-only
+  public key is written as 64 lowercase hex characters; the buyer's is called R and the provider's
+  Q. It MUST differ from both parties' public keys and from the other party's review key. Its
+  secret key MUST NOT leave the party's client, except to the party's own signer to make the
+  backup, and as that backup. The backup is the secret key, written as 64 lowercase hex characters
+  and encrypted with NIP-44 from the party's own key to that same key. A party MUST carry it as the
+  third element of its `review_key` tag (§19.2). Only the party can decrypt it, which lets it
+  recover the secret key on another device; the counterparty ignores that element.
+- **Salt** — 32 bytes from a cryptographically secure random source, written as 64 lowercase hex
+  characters. It is sent only to the counterparty, in the order channel, and is published only in a
+  named review by the party that made it.
+
+A party's *counterparty commitment* is the SHA-256 of its 32 salt bytes followed by the 32 bytes of
+its x-only public key, written as 64 lowercase hex characters. The subject computes it from the
+reviewer's salt and public key and signs it in its statement. It shows that the reviewer was the
+subject's counterparty without naming the reviewer, because the salt stays secret unless a named
+review publishes it.
+
+### 19.2 Channel messages
+
+These additions to the order channel (§7) carry the values of §19.1 and the statements of §19.3. A
+`type=1` carries none of them (§7.5). On a `type=2` or `type=3` these tags have no cardinality under
+§4.3: one that is repeated or malformed makes the review values unusable, as the checks below say,
+and does not make the message invalid.
+
+**Acceptance.** A `type=3` carrying `["status", "accepted"]` MAY carry
+`["review_key", "<Q>", "<backup>"]` and `["review_salt", "<provider salt>"]`. These tags are not
+terms (§7.6). On a `type=3` with any other status they are ignored.
+
+```json
+{
+  "kind": 16,
+  "created_at": 1757002100,
+  "content": "",
+  "tags": [
+    ["order", "9f2c00000000000000000000000000000000000000000000000000000000abcd"],
+    ["type", "3"],
+    ["p", "<buyer-pubkey-hex>"],
+    ["item", "30404:<buyer-pubkey-hex>:lighthouse-loop-2026-09", "1"],
+    ["amount_msat", "90000000"],
+    ["fee", "250", "<fee-recipient-pubkey-hex>"],
+    ["deliver_by", "1757066034"],
+    ["status", "accepted"],
+    ["nenya", "1"],
+    ["review_key", "<provider-review-key-hex>", "<backup>"],
+    ["review_salt", "<provider-salt-hex>"]
+  ],
+  "pubkey": "<provider-pubkey-hex>"
+}
+```
+
+The buyer uses these values only if the acceptance is sealed by the provider's key established under
+§7.6 and has exactly one `review_key` tag, whose second element is 64 lowercase hex characters and
+differs from both parties' public keys, and exactly one `review_salt` tag, whose value is 64
+lowercase hex characters. Otherwise it treats both as absent.
+
+**Review statement — `type=7`.** Sent by the buyer to the provider. It carries the tags §7.4
+requires of a `kind:16`, and exactly one each of `["review_key", "<R>", "<backup>"]`,
+`["review_salt", "<buyer salt>"]` and `["review_statement", "<order statement JSON>"]` (§19.3). It
+advances no state (§11.2).
+
+```json
+{
+  "kind": 16,
+  "created_at": 1757002200,
+  "content": "",
+  "tags": [
+    ["order", "9f2c00000000000000000000000000000000000000000000000000000000abcd"],
+    ["type", "7"],
+    ["p", "<provider-pubkey-hex>"],
+    ["nenya", "1"],
+    ["review_key", "<buyer-review-key-hex>", "<backup>"],
+    ["review_salt", "<buyer-salt-hex>"],
+    ["review_statement", "<order statement JSON (§19.3)>"]
+  ],
+  "pubkey": "<buyer-pubkey-hex>"
+}
+```
+
+A buyer MUST NOT send a `type=7` unless its order has reached `accepted` (§11.2) on an acceptance
+whose review values it uses, MUST NOT send more than one for an order, and MUST NOT send one for an
+order it has cancelled.
+
+The provider ignores a `type=7` unless all of these hold, and uses only the first it receives that
+does:
+
+1. it is sealed by the order's buyer, the key that sealed the `type=1` (§7.2);
+2. it has exactly one `review_key` tag, whose second element is 64 lowercase hex characters and
+   differs from both parties' public keys and from the provider's own review key, and exactly one
+   `review_salt` tag, whose value is 64 lowercase hex characters;
+3. it has exactly one `review_statement` tag, whose value is an order statement that passes §19.3's
+   checks, is signed by the buyer, names the provider's own review key as its `review_key`, and
+   carries the provider's own counterparty commitment as its `counterparty`.
+
+**Payment request.** A provider holding a valid `type=7` for an order MAY add exactly one
+`["review_statement", "<bill statement JSON>"]` to its `type=2` with `["payee", "provider"]`, made
+from the review key and salt that `type=7` carried. The tag does not change how the payment request
+is checked (§8.6).
+
+```json
+{
+  "kind": 16,
+  "created_at": 1757002600,
+  "content": "",
+  "tags": [
+    ["order", "9f2c00000000000000000000000000000000000000000000000000000000abcd"],
+    ["type", "2"],
+    ["payee", "provider"],
+    ["payment", "lightning", "lnbc900u1p..."],
+    ["nenya", "1"],
+    ["p", "<buyer-pubkey-hex>"],
+    ["review_statement", "<bill statement JSON (§19.3)>"]
+  ],
+  "pubkey": "<provider-pubkey-hex>"
+}
+```
+
+Before it shows the user that invoice for payment, a buyer that sent a `type=7` checks the `type=2`:
+
+1. it has exactly one `review_statement` tag, whose value is a bill statement that passes §19.3's
+   checks and is signed by the provider's key established under §7.6;
+2. the statement's `payment_hash` equals the payment hash of the invoice in that `type=2`
+   (Appendix C);
+3. its `review_key` is the buyer's own review key;
+4. its `counterparty` is the buyer's own counterparty commitment.
+
+If a check fails, an implementation that offers reviews MUST tell the user, before the user pays the
+invoice, that this order cannot be reviewed.
+
+A provider whose acceptance carried a `review_key` and that holds no valid `type=7` MAY tell its
+user that it will not be able to review the buyer. It MUST NOT withhold its payment request for that
+reason; one sent then carries no `review_statement`.
+
+### 19.3 Statements — `kind:20404`
+
+A statement is a `kind:20404` event signed by the subject's key. It is not a public event (§4.5),
+and `20404` lies in NIP-01's ephemeral range, so a relay that receives one does not store it. Its
+`created_at` is `0`, its `content` is `""`, and its tags are exactly those of its row below, in that
+order, each once, with no other tag.
+
+| Statement | Signed by | Tags, in order |
+|---|---|---|
+| bill | provider | `["nenya", "1"]`, `["statement", "bill"]`, `["payment_hash", "<H>"]`, `["review_key", "<R>"]`, `["counterparty", "<C>"]`, `["alt", "Nenya review permission: lets your buyer in one trade review you as a seller"]` |
+| order | buyer | `["nenya", "1"]`, `["statement", "order"]`, `["review_key", "<Q>"]`, `["counterparty", "<C>"]`, `["alt", "Nenya review permission: lets your seller in one trade review you as a buyer"]` |
+
+In a bill statement, H is the payment hash of the invoice in the `type=2` that carries it, R is the
+buyer's review key and C is the buyer's counterparty commitment. In an order statement, Q is the
+provider's review key and C is the provider's counterparty commitment.
+
+```json
+{
+  "id": "<computed>",
+  "pubkey": "<provider-pubkey-hex>",
+  "created_at": 0,
+  "kind": 20404,
+  "tags": [
+    ["nenya", "1"],
+    ["statement", "bill"],
+    ["payment_hash", "<payment-hash-hex>"],
+    ["review_key", "<buyer-review-key-hex>"],
+    ["counterparty", "<buyer-commitment-hex>"],
+    ["alt", "Nenya review permission: lets your buyer in one trade review you as a seller"]
+  ],
+  "content": "",
+  "sig": "<bip340>"
+}
+```
+
+A statement passes this section's checks only if:
+
+1. its JSON is within §4.3's bound for one tag value, and is the JSON object form of an event (§7.1)
+   with exactly the keys `id`, `pubkey`, `created_at`, `kind`, `tags`, `content` and `sig`, each
+   once;
+2. its `kind` is `20404`, its `created_at` is `0` and its `content` is `""`;
+3. its tags are exactly its row above, with H, R or Q, and C each 64 lowercase hex characters
+   (§4.3);
+4. its id recomputes (§4.1) and its signature verifies against its `pubkey`. A statement for which
+   the implementation obtained no signature verdict does not pass.
+
+A party MUST NOT sign a statement over a review key or salt that did not pass §19.2's checks. A
+client MUST NOT ask a signer for standing permission to sign `kind:20404` events; a signer that
+displays `alt` shows the user what the statement permits.
+
+A reviewer MUST embed a statement in a review as its own serialisation of the parsed event, never
+the text it received: the JSON object form with the keys in the order of check 1, escaped by §4.1's
+rules, with no insignificant whitespace.
+
+### 19.4 The review — `kind:31555`
+
+A review is a public, addressable `kind:31555` event. Apart from a withdrawal (§19.7), a writer MUST
+emit exactly these tags, in this order:
+
+| Tag | Carried |
+|---|---|
+| `["d", "p:<subject-pubkey-hex>"]` | always |
+| `["p", "<subject-pubkey-hex>"]` | always |
+| `["rating", "<value>", "thumb"]` | always. The value is (stars − 1) / 4, written exactly as `"0"`, `"0.25"`, `"0.5"`, `"0.75"` or `"1"` for 1 to 5 stars |
+| `["review_statement", "<statement JSON>"]` | always: the statement the subject signed for this order (§19.3) |
+| `["preimage", "<preimage-hex>"]` | only with a bill statement: the preimage of the invoice whose payment hash the statement names, as 64 lowercase hex characters |
+| `["salt", "<salt-hex>"]` | only in a named review: the reviewer's own salt |
+| `["t", "nenya"]`, `["nenya", "1"]`, `["alt", "Review: <n> of 5 stars"]` | always; `<n>` is the number of stars |
+
+A named review is signed by the reviewer's own key. An anonymous review is signed, by the reviewer's
+client itself, with the review key the statement names (§19.1).
+
+`content` is optional plain text within §4.3's bounds. An implementation MUST refuse to emit a
+review whose `content` contains a BOLT-11 invoice string, or the order id, listing coordinate or
+listing title of the order reviewed.
+
+An anonymous review of a provider, by its buyer:
+
+```json
+{
+  "kind": 31555,
+  "created_at": 1757030400,
+  "content": "Delivered early and exactly as described.",
+  "tags": [
+    ["d", "p:<provider-pubkey-hex>"],
+    ["p", "<provider-pubkey-hex>"],
+    ["rating", "1", "thumb"],
+    ["review_statement", "<bill statement JSON (§19.3)>"],
+    ["preimage", "<preimage-hex-64-chars>"],
+    ["t", "nenya"],
+    ["nenya", "1"],
+    ["alt", "Review: 5 of 5 stars"]
+  ],
+  "pubkey": "<buyer-review-key-hex>",
+  "id": "<computed>",
+  "sig": "<bip340>"
+}
+```
+
+A named review of a buyer, by its provider:
+
+```json
+{
+  "kind": 31555,
+  "created_at": 1757030400,
+  "content": "Clear brief and quick answers.",
+  "tags": [
+    ["d", "p:<buyer-pubkey-hex>"],
+    ["p", "<buyer-pubkey-hex>"],
+    ["rating", "0.75", "thumb"],
+    ["review_statement", "<order statement JSON (§19.3)>"],
+    ["salt", "<provider-salt-hex>"],
+    ["t", "nenya"],
+    ["nenya", "1"],
+    ["alt", "Review: 4 of 5 stars"]
+  ],
+  "pubkey": "<provider-pubkey-hex>",
+  "id": "<computed>",
+  "sig": "<bip340>"
+}
+```
+
+### 19.5 Verification
+
+The steps below are applied in order, and a review that fails one is invalid. An implementation
+MUST NOT show or count an invalid review. A review for which the implementation obtained no
+signature verdict, for itself or for its statement, is invalid (§4.1, §17).
+
+1. Its id recomputes (§4.1) and its signature verifies against its `pubkey`.
+2. Its kind is `31555`. It has exactly one `d` tag, whose value is `p:` followed by 64 lowercase hex
+   characters, and exactly one `p` tag, whose value equals those 64 characters: the subject. It
+   carries `["nenya", "1"]`.
+3. If it has no `rating` tag and no `review_statement` tag, it is a withdrawal (§19.7): its author
+   has no review of the subject, and the steps below do not apply.
+4. Exactly one `rating` tag has `thumb` as its third element. That tag has exactly three elements,
+   and its value is one of the five strings of §19.4, compared exactly. Other `rating` tags are
+   ignored.
+5. It has exactly one `review_statement` tag, whose value passes §19.3's checks and whose `pubkey`
+   is the subject.
+6. If the statement is a bill statement, the review is of the subject as a provider, and it has
+   exactly one `preimage` tag, whose value is 64 lowercase hex characters and whose SHA-256, over
+   its 32 bytes, equals the statement's `payment_hash`. If the statement is an order statement, the
+   review is of the subject as a buyer, and it has no `preimage` tag.
+7. If its `pubkey` equals the statement's `review_key`, the review is anonymous and has no `salt`
+   tag. Otherwise it is named, and has exactly one `salt` tag, whose value is 64 lowercase hex
+   characters and whose commitment with the review's `pubkey` (§19.1) equals the statement's
+   `counterparty`.
+8. Its `pubkey` differs from the subject.
+
+Other tags are ignored. A valid review yields its subject, its author, its mode, the subject's role
+(provider or buyer), its stars, its review key, its `created_at` and its `content`.
+
+### 19.6 Score
+
+An implementation that shows a subject's reviews or score MUST select and count them from the
+`kind:31555` events it holds as follows:
+
+1. Keep the events whose `d` value is `p:` followed by the subject's key and that carry a `p` tag
+   naming the subject. Drop those whose id does not recompute or whose signature was checked and
+   failed (§19.5 step 1); keep, for now, those for which no signature verdict was obtained.
+2. Keep only the newest event per (`pubkey`, `d`): the greatest `created_at`, and on a tie the
+   lowest id. This precedes the other steps of §19.5, so an older version never replaces a newer
+   withdrawal or a newer invalid version.
+3. Apply §19.5 to each event kept, and drop the invalid ones and the withdrawals.
+4. Group the rest by their statement's `review_key` and `counterparty`. In each group keep the
+   newest named review if there is one, otherwise the newest anonymous review, newest as in step 2.
+   One order thus counts at most once for each party, across both modes.
+5. Drop each group whose kept review is named and written by an author the user has muted. The
+   group's anonymous review, if any, does not then count either.
+6. Give each kept review its points: 4 or 5 stars count +1 (good), 3 stars count 0 (okay), and 1 or
+   2 stars count −1 (bad).
+7. Report named and anonymous reviews separately, each as a count, the sum of their points, and the
+   numbers good, okay and bad, in total and for the subject as a provider and as a buyer.
+
+The score is the sum of the named reviews' points, shown with their count. Anonymous reviews are
+shown apart from it and MUST NOT be added to it.
+
+### 19.7 Edits and withdrawal
+
+A review is replaced by a newer version with the same `d`, signed by the same key. An edit MUST keep
+the `review_statement`, `preimage` and `salt` tags of the version it replaces; only the rating, the
+`alt` text and `content` change. Because `d` names only the subject, a reviewer has at most one
+named review of a subject: a version carrying another order's statement is a new review, not an
+edit, and replaces the earlier one. A client SHOULD tell the user so before publishing it.
+
+A withdrawal is a newer version with the same `d`, `p`, `t` and `nenya` tags,
+`["alt", "Review withdrawn"]` and empty `content`, and with no `rating`, `review_statement`,
+`preimage` or `salt` tag.
+
+To change a review from named to anonymous, the reviewer withdraws the named review and then
+publishes the anonymous one; without the withdrawal, §19.6 keeps the named one. A client SHOULD warn
+the user before either change of mode: a named review ties the reviewer to its review key, and so
+to any anonymous review written with that key, and copies of a withdrawn review can remain.
+
+### 19.8 Timing
+
+A provider can review its buyer from the time it holds a valid `type=7` (§19.2), which the buyer
+sends only after acceptance, in every later state of the order, `cancelled` included. A buyer
+MUST NOT publish a review of its provider before its order has reached `paid` (§11.1); it can from
+then on, including after the order has become `released`, `settled` or `disputed`. A buyer of an
+order whose `price_msat` is `0` receives no provider invoice, and so cannot review its provider.
+
+A review's `created_at` is the start of the current UTC day: the injected clock's reading (§4.6)
+rounded down to a multiple of 86 400. A version that replaces another instead takes the previous
+version's `created_at` plus 1, when that is later.
+
+### 19.9 Publishing and fetching
+
+A client SHOULD publish an anonymous review, and each later version of it, over a new relay
+connection that does not authenticate ([NIP-42][nip42]) and carries nothing else, one review per
+connection, to the subject's read relays ([NIP-65][nip65]) and the client's default relays, not
+through the user's own write relays or local store, with no `client` tag, and after a random delay
+of 1 to 48 hours. It SHOULD build and sign each such version when it publishes it, so that its
+`created_at` (§19.8) is the day of publication.
+
+A client SHOULD publish a named review to the reviewer's write relays, the subject's read relays
+and the client's default relays.
+
+A client SHOULD fetch reviews from its default relays as well as the subjects' read relays, with a
+filter such as:
+
+```json
+{"kinds": [31555], "#p": ["<subject-pubkey-hex>"], "#t": ["nenya"]}
+```
+
+Relays the subject chose can withhold reviews of it, and the absence of a review is not evidence of
+anything (§5.5).
 
 ---
 
@@ -1364,6 +1792,7 @@ example, not a rule.*
 - Adding an optional tag, adding a `kind:16` `type` value, or specifying a new payment rail's
   evidence rule is **minor** and does not increment the version; implementations MUST ignore
   what they do not recognise.
+- Adding an event kind used only by an OPTIONAL feature is likewise **minor**.
 - The request kind is `30404` (§5.2) and MUST NOT change after the first public release. If
   it must, that is a new major version and a migration, not an edit.
 
@@ -1456,12 +1885,14 @@ therefore reachable with bech32 decoding, bit-slicing and SHA-256 alone.
 [nip22]: https://github.com/nostr-protocol/nips/blob/master/22.md
 [nip31]: https://github.com/nostr-protocol/nips/blob/master/31.md
 [nip40]: https://github.com/nostr-protocol/nips/blob/master/40.md
+[nip42]: https://github.com/nostr-protocol/nips/blob/master/42.md
 [nip44]: https://github.com/nostr-protocol/nips/blob/master/44.md
 [nip51]: https://github.com/nostr-protocol/nips/blob/master/51.md
 [nip55]: https://github.com/nostr-protocol/nips/blob/master/55.md
 [nip56]: https://github.com/nostr-protocol/nips/blob/master/56.md
 [nip57]: https://github.com/nostr-protocol/nips/blob/master/57.md
 [nip59]: https://github.com/nostr-protocol/nips/blob/master/59.md
+[nip65]: https://github.com/nostr-protocol/nips/blob/master/65.md
 [nip69]: https://github.com/nostr-protocol/nips/blob/master/69.md
 [nip90]: https://github.com/nostr-protocol/nips/blob/master/90.md
 [nip94]: https://github.com/nostr-protocol/nips/blob/master/94.md

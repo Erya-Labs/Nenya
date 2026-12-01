@@ -272,13 +272,13 @@ class ChannelCodecTest {
      * NOT map an unknown `type` onto the nearest known one — the same rule §11.1 applies to an
      * unknown `status`."
      *
-     * `7` is adjacent to the last assigned value and `99` is not, and neither may become
+     * `8` is adjacent to the last assigned value (§19's `7`) and `99` is not, and neither may become
      * [OrderMessageKind.PROPOSAL] or [OrderMessageKind.STATUS_UPDATE].
      */
     @JsName("an_unrecognised_type_lands_in_the_sink_and_not_on_the_nearest_known_one")
     @Test
     fun `an unrecognised type lands in the sink and not on the nearest known one`() {
-        for (unknown in listOf("7", "99")) {
+        for (unknown in listOf("8", "99")) {
             val tags = ChannelFixtures.replacing(
                 ChannelFixtures.minimalOrderMessage(NenyaKind.OrderMessageType.PAYMENT_REQUEST),
                 ChannelTags.TYPE,

@@ -64,14 +64,14 @@ public class JsCapabilities internal constructor() {
 }
 
 /**
- * One of §17's ten items, as [ConformanceItem] publishes it. Each set crosses as an array in the
- * set's own order; `notPerformed` is qualified exactly as [JsCapabilities.notPerformedHere] is.
+ * One of §17's numbered items, as [ConformanceItem] publishes it. Each set crosses as an array in
+ * the set's own order; `notPerformed` is qualified exactly as [JsCapabilities.notPerformedHere] is.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
 public class JsConformanceItem internal constructor(private val item: ConformanceItem) {
 
-    /** §17's own numbering, `1`–`10`. */
+    /** §17's own numbering, from `1`. */
     public val number: Int get() = item.number
 
     /** `ConformanceStatus.name`: `"PERFORMED_HERE"`, `"PARTIAL"` or `"NOT_PERFORMED_HERE"`. */

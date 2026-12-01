@@ -64,6 +64,7 @@ internal object ChannelFixtures {
         NenyaKind.OrderMessageType.SHIPPING,
         NenyaKind.OrderMessageType.DELIVERY_COMMITMENT,
         NenyaKind.OrderMessageType.PRIVATE_BID,
+        NenyaKind.OrderMessageType.REVIEW_STATEMENT,
     )
 
     /**

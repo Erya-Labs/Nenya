@@ -229,9 +229,9 @@ class SpecCitationTest {
     /** The counts the controls below rely on are read from the specification, not assumed. */
     @Test
     fun `the index reads the headings, the numbered lists and the OPEN headings`() {
-        assertEquals((1..11).toSet(), specIndex.items.getValue("12"), "§12's numbered list")
+        assertEquals((1..12).toSet(), specIndex.items.getValue("12"), "§12's numbered list")
         assertEquals((1..12).toSet(), specIndex.items.getValue("14"), "§14's numbered list")
-        assertEquals((1..10).toSet(), specIndex.items.getValue("17"), "§17's numbered list")
+        assertEquals((1..11).toSet(), specIndex.items.getValue("17"), "§17's numbered list")
         assertEquals((1..9).toSet(), specIndex.opens, "§16's OPEN-n headings")
         assertTrue("4.6" in specIndex.sections && "7.5" in specIndex.sections && "4.7" !in specIndex.sections)
         assertTrue("13" in companionHeadings && "12" !in companionHeadings, "the companion omits §12")
@@ -254,7 +254,7 @@ class SpecCitationTest {
     @Test
     fun `citations of what the specification does not have fail`() {
         val failing = listOf(
-            "§4.7", "§12 item 12", "§12 items 2 and 12", "§12.10", "OPEN-10",
+            "§4.7", "§12 item 13", "§12 items 2 and 13", "§12.10", "OPEN-10",
             "§12 of the companion", "§12 of\n[the companion](NENYA-1-companion.md)",
         )
         for (text in failing) assertEquals(1, unresolvedIn("See $text here.").size, "`$text` must be reported")

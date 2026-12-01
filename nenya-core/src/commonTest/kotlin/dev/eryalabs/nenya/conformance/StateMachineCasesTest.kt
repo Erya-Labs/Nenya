@@ -56,8 +56,9 @@ class StateMachineCasesTest {
                 "order/OrderControlsTest.kt#a_proposal_with_no_fee_tag_opens_at_zero_fee_and_is_not_refused_as_incomplete",
                 "channel/ProposalCodecTest.kt#a_proposal_with_no_fee_tag_opens_at_zero_fee_and_is_not_a_stated_zero",
             ),
-            "a `type=6` and a `kind:14` each advancing nothing from every state" to listOf(
+            "a `type=6`, a `type=7` and a `kind:14` each advancing nothing from every state" to listOf(
                 "order/OrderControlsTest.kt#a_private_bid_a_chat_message_and_a_type_4_advance_nothing_from_every_state",
+                "order/ReviewStatementEventTest.kt#a_type_7_advances_nothing_from_every_state_under_either_clock_from_either_party",
             ),
             "an order in `released` whose served blob was refused for its length — which is no hash mismatch " +
                 "(§10.4) — reaching `disputed` at the verification deadline, probed one second before the " +

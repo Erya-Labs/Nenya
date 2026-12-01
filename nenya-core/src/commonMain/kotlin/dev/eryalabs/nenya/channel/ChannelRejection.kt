@@ -126,6 +126,24 @@ public enum class ChannelRejection {
     /** §6.1's decoder was handed a rumor that is not a `kind:16` `type=6`. See [NOT_A_PROPOSAL]. */
     NOT_A_PRIVATE_BID,
 
+    /** §19's decoder was handed a rumor that is not a `kind:16` `type=7`. See [NOT_A_PROPOSAL]. */
+    NOT_A_REVIEW_STATEMENT,
+
+    /**
+     * A §19 tag on a `type=7` carries no value, or a value of the wrong form: a `review_key` or
+     * `review_salt` that is not 64 lowercase hex characters, a `review_statement` that is not a
+     * signed `kind:20404` event in §7.1's object form, or, from [RumorWriter], an empty key backup.
+     *
+     * §19 compares these values exactly, so uppercase hex is refused rather than normalised.
+     */
+    MALFORMED_REVIEW_TAG,
+
+    /**
+     * §7.5: a proposal MUST NOT carry `review_key` or `review_salt` (§19.2), because §8.7 forwards
+     * the `type=1` unchanged to the fee recipient. Raised only by [RumorWriter], over the extra tags.
+     */
+    REVIEW_TAG_ON_PROPOSAL,
+
     /**
      * §10.1: "The commitment message MUST NOT contain `decryption-key` or `decryption-nonce`. An
      * implementation MUST reject a commitment that does."

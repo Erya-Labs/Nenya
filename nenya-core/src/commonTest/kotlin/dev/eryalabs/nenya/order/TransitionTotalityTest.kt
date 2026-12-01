@@ -117,6 +117,8 @@ abstract class PortableTransitionTotalityTest {
         OrderEvent.ChatMessage(Party.BUYER),
         OrderEvent.ChatMessage(Party.PROVIDER),
         OrderEvent.ShippingUpdate(Party.PROVIDER),
+        OrderEvent.ReviewStatement(Party.BUYER),
+        OrderEvent.ReviewStatement(Party.PROVIDER),
     )
 
     /**

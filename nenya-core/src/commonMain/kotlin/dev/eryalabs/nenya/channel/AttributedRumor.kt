@@ -522,10 +522,10 @@ public sealed interface AttributedRumor {
         }
 
         /**
-         * §7.4's collision rule for the two `type` values Nenya assigned in somebody else's
-         * vocabulary.
+         * §7.4's collision rule for the `type` values Nenya assigned in somebody else's vocabulary:
+         * `5`, `6` and §19's `7`.
          *
-         * Only those two: §4.5's general "ignore an event whose version I do not implement" is the
+         * Only those: §4.5's general "ignore an event whose version I do not implement" is the
          * caller's decision and the tag codec deliberately leaves it there. This one is §7.4's own
          * MUST, and it exists because a future GammaMarkets `type=5` would otherwise be read here
          * as a delivery commitment.
@@ -539,7 +539,8 @@ public sealed interface AttributedRumor {
                     "§7.4: `${ChannelVocabulary.TYPE}=${message.type}` is Nenya's own assignment in " +
                         "a vocabulary Nenya does not own, so an implementation MUST ignore one that " +
                         "does not carry a `${ChannelVocabulary.VERSION}` version it implements and " +
-                        "MUST NOT interpret a foreign one as a delivery commitment or a bid",
+                        "MUST NOT interpret a foreign one as a delivery commitment, a bid or a " +
+                        "review statement",
                 )
             }
         }

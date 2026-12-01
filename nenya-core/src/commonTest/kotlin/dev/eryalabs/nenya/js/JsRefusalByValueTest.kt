@@ -24,7 +24,9 @@ import dev.eryalabs.nenya.order.OrderFixtures
 import dev.eryalabs.nenya.order.OrderMachine
 import dev.eryalabs.nenya.order.OrderState
 import dev.eryalabs.nenya.payment.Payee
+import dev.eryalabs.nenya.review.ReviewFixtures
 import dev.eryalabs.nenya.seam.FakeClock
+import dev.eryalabs.nenya.seam.FakeSecp256k1Ops
 import dev.eryalabs.nenya.seam.Nip44PayloadEphemeralSigners
 import dev.eryalabs.nenya.seam.RecordingRandomness
 import dev.eryalabs.nenya.settlement.FeeTermPoint
@@ -92,7 +94,7 @@ class JsRefusalByValueTest {
         /**
          * Every entry point the sweep in `the hostile sweep reaches every entry point …` must record.
          *
-         * Fifty of `JsSurfaceTest.ENTRY_POINTS`' fifty-one: `capabilities` takes nothing, so it
+         * Sixty-six of `JsSurfaceTest.ENTRY_POINTS`' sixty-seven: `capabilities` takes nothing, so it
          * has no hostile value to be handed and is that file's one named exemption.
          */
         val SWEPT_ENTRY_POINTS: Set<String> = setOf(
@@ -146,6 +148,23 @@ class JsRefusalByValueTest {
             "stepOrderWithRelease",
             "proposalForFeeRecipient",
             "buildFeeRequestFromProposal",
+            // Decision W's sixteen, §19's reviews.
+            "verifySignedEvent",
+            "buildBillStatement",
+            "buildOrderStatement",
+            "checkStatement",
+            "buildReviewStatementMessage",
+            "decodeReviewStatementMessage",
+            "checkReviewStatementMessage",
+            "checkBillStatement",
+            "readReviewKeyTags",
+            "reviewKeyTags",
+            "reviewStatementTag",
+            "buildReview",
+            "buildReviewWithdrawal",
+            "reviewCreatedAt",
+            "decodeReview",
+            "scoreReviews",
         )
 
         /** Decimal fields, spoiled. Each is a form [JsDecimal] does not write and must not read. */
@@ -1694,6 +1713,148 @@ class JsRefusalByValueTest {
         }
     }
 
+    /**
+     * Decision W's sixteen, §19's reviews: every text, key, salt and decimal a page hands them spoiled,
+     * every verifier answer a page could give, and every rumor of the wrong kind.
+     */
+    @Test
+    @JsName("the_review_entry_points_return_every_hostile_input_as_a_value")
+    fun `the review entry points return every hostile input as a value`() {
+        val f = ReviewFixtures
+        val verifying = JsFlowFixtures.crossedEnvironment(secp = FakeSecp256k1Ops())
+        val verifiers = listOf(
+            JsEnvironment(),
+            JsEnvironment(verifySchnorr = { _, _, _ -> null }),
+            JsEnvironment(verifySchnorr = { _, _, _ -> "maybe" }),
+            JsEnvironment(verifySchnorr = { _, _, _ -> "INVALID" }),
+            verifying,
+        )
+        val messages = OrderFixtures.messages(OrderFixtures.ORDER_INDEX, stream = 0)
+        val chat = JsRumor(ChannelFixtures.attribute(NenyaKind.CHAT, emptyList()))
+        val proposal = JsRumor(messages.proposalRumor)
+        val acceptance = JsRumor(messages.acceptanceRumor)
+        val request = JsRumor(messages.requestRumors.getValue(Payee.PROVIDER))
+        val invoice = messages.requests.getValue(Payee.PROVIDER).invoice.text
+        val provider = SettlementFixtures.provider(OrderFixtures.ORDER_INDEX)
+        val buyer = messages.proposal.buyer
+        val bill = JsReviewStatement(f.bill)
+        val order = JsReviewStatement(f.order)
+        val statementJson = f.orderJson(f.sellerReviewKey, f.sellerSalt, provider, buyer)
+        val now = f.NOW.toString()
+
+        // The three readers of a whole event, under every verifier a page could supply.
+        for (text in HOSTILE_TEXTS + HOSTILE_HEX + listOf(statementJson, f.namedOfBuyer())) {
+            for (env in verifiers) {
+                val signed = call(::verifySignedEvent) { verifySignedEvent(text, env) }
+                record("verifySignedEvent", signed.ok, signed.kind, signed.reason, signed.reasonVocabulary, signed.detail)
+                val statement = call(::checkStatement) { checkStatement(text, env) }
+                record("checkStatement", statement.ok, statement.kind, statement.reason, statement.reasonVocabulary, statement.detail)
+                val review = call(::decodeReview) { decodeReview(text, env) }
+                record("decodeReview", review.ok, review.kind, review.reason, review.reasonVocabulary, review.detail)
+                val score = call(::scoreReviews) { scoreReviews(text, arrayOf(text, f.namedOfBuyer()), arrayOf(text), env) }
+                assertTrue(score.notChecked >= 0 && score.counted.size <= 1, "scoreReviews answers a score")
+            }
+        }
+
+        // The statement templates and the acceptance rows, one value spoiled at a time.
+        for (bad in HOSTILE_HEX + HOSTILE_TEXTS.take(4)) {
+            record("bill provider", call(::buildBillStatement) { buildBillStatement(bad, invoice, f.buyerReviewKey, f.buyerSalt, buyer) })
+            record("bill invoice", call(::buildBillStatement) { buildBillStatement(provider, bad, f.buyerReviewKey, f.buyerSalt, buyer) })
+            record("bill key", call(::buildBillStatement) { buildBillStatement(provider, invoice, bad, f.buyerSalt, buyer) })
+            record("bill salt", call(::buildBillStatement) { buildBillStatement(provider, invoice, f.buyerReviewKey, bad, buyer) })
+            record("order buyer", call(::buildOrderStatement) { buildOrderStatement(bad, f.sellerReviewKey, f.sellerSalt, provider) })
+            record("order key", call(::buildOrderStatement) { buildOrderStatement(buyer, bad, f.sellerSalt, provider) })
+            for (rows in listOf(
+                reviewKeyTags(bad, "backup", f.sellerSalt, provider, buyer),
+                reviewKeyTags(f.sellerReviewKey, bad, f.sellerSalt, provider, buyer),
+                reviewKeyTags(f.sellerReviewKey, "backup", bad, provider, buyer),
+                reviewKeyTags(f.sellerReviewKey, "backup", f.sellerSalt, bad, buyer),
+            )) {
+                record("reviewKeyTags", rows.ok, rows.kind, rows.reason, rows.reasonVocabulary, rows.detail)
+            }
+            call(::reviewKeyTags) { reviewKeyTags(f.sellerReviewKey, "backup", f.sellerSalt, provider, bad) }
+        }
+        for (statement in listOf(bill, order)) {
+            val row = call(::reviewStatementTag) { reviewStatementTag(statement) }
+            record("reviewStatementTag", row.ok, row.kind, row.reason, row.reasonVocabulary, row.detail)
+        }
+
+        // The type=7: written with every envelope field and review value spoiled, and read off the wrong rumors.
+        val envelope = JsRumorEnvelope(buyer, SettlementFixtures.CREATED_AT.toString(), arrayOf(arrayOf(provider)))
+        val orderId = messages.proposal.order.toHex()
+        fun type7(what: String, with: JsRumorEnvelope = envelope, id: String = orderId, key: String = f.buyerReviewKey,
+                  backup: String = "backup", salt: String = f.buyerSalt, statement: String = statementJson) =
+            record(what, call(::buildReviewStatementMessage) { buildReviewStatementMessage(with, id, key, backup, salt, statement) })
+        for (hostile in hostileEnvelopes(envelope)) type7("type=7 envelope", with = hostile)
+        for (bad in HOSTILE_HEX + HOSTILE_TEXTS.take(4)) {
+            type7("type=7 order", id = bad)
+            type7("type=7 key", key = bad)
+            type7("type=7 salt", salt = bad)
+            type7("type=7 statement", statement = bad)
+        }
+        type7("type=7 empty backup", backup = "")
+        for (rumor in listOf(chat, proposal, acceptance, request)) {
+            val decoded = call(::decodeReviewStatementMessage) { decodeReviewStatementMessage(rumor) }
+            record("decodeReviewStatementMessage", decoded.ok, decoded.kind, decoded.reason, decoded.reasonVocabulary, decoded.detail)
+            val keys = call(::readReviewKeyTags) { readReviewKeyTags(rumor, provider, buyer) }
+            record("readReviewKeyTags", keys.ok, keys.kind, keys.reason, keys.reasonVocabulary, keys.detail)
+            for (env in verifiers) {
+                val checked = call(::checkReviewStatementMessage) {
+                    checkReviewStatementMessage(rumor, proposal, provider, f.sellerReviewKey, f.sellerSalt, env)
+                }
+                record("checkReviewStatementMessage", checked.ok, checked.kind, checked.reason, checked.reasonVocabulary, checked.detail)
+                val billed = call(::checkBillStatement) {
+                    checkBillStatement(rumor, proposal, acceptance, provider, f.buyerReviewKey, f.buyerSalt, env)
+                }
+                record("checkBillStatement", billed.ok, billed.kind, billed.reason, billed.reasonVocabulary, billed.detail)
+            }
+        }
+        for (bad in HOSTILE_HEX) {
+            val keys = call(::readReviewKeyTags) { readReviewKeyTags(acceptance, bad, bad) }
+            record("readReviewKeyTags keys", keys.ok, keys.kind, keys.reason, keys.reasonVocabulary, keys.detail)
+            val checked = call(::checkReviewStatementMessage) {
+                checkReviewStatementMessage(chat, proposal, bad, bad, bad, verifying)
+            }
+            record("checkReviewStatementMessage own", checked.ok, checked.kind, checked.reason, checked.reasonVocabulary, checked.detail)
+            for (billed in listOf(
+                checkBillStatement(request, proposal, acceptance, bad, f.buyerReviewKey, f.buyerSalt, verifying),
+                checkBillStatement(request, proposal, acceptance, provider, bad, bad, verifying),
+                checkBillStatement(request, chat, acceptance, provider, f.buyerReviewKey, f.buyerSalt, verifying),
+            )) {
+                record("checkBillStatement own", billed.ok, billed.kind, billed.reason, billed.reasonVocabulary, billed.detail)
+            }
+        }
+
+        // The review writer, the withdrawal and created_at.
+        fun review(what: String, statement: JsReviewStatement = order, mode: String = "ANONYMOUS", stars: Int = 4,
+                   at: String = now, previous: String? = null, preimage: String? = null, author: String? = null,
+                   salt: String? = null) =
+            record(what, call(::buildReview) { buildReview(statement, mode, stars, "", at, previous, preimage, author, salt) })
+        for (bad in HOSTILE_DECIMALS) {
+            review("review now", at = bad)
+            review("review previous", previous = bad)
+            record("withdrawal now", call(::buildReviewWithdrawal) { buildReviewWithdrawal(f.seller, f.buyer, bad, null) })
+            record("withdrawal previous", call(::buildReviewWithdrawal) { buildReviewWithdrawal(f.seller, f.buyer, now, bad) })
+            val createdAt = call(::reviewCreatedAt) { reviewCreatedAt(bad, bad) }
+            record("reviewCreatedAt", createdAt.ok, createdAt.kind, createdAt.reason, createdAt.reasonVocabulary, createdAt.detail)
+        }
+        for (bad in HOSTILE_HEX + HOSTILE_TEXTS.take(4)) {
+            review("review mode", mode = bad)
+            review("review preimage", statement = bill, preimage = bad)
+            review("review author", mode = "NAMED", author = bad, salt = f.sellerSalt)
+            review("review salt", mode = "NAMED", author = f.seller, salt = bad)
+            record("withdrawal subject", call(::buildReviewWithdrawal) { buildReviewWithdrawal(bad, f.buyer, now, null) })
+            record("withdrawal author", call(::buildReviewWithdrawal) { buildReviewWithdrawal(f.seller, bad, now, null) })
+        }
+        for (stars in listOf(Int.MIN_VALUE, -1, 0, 6, Int.MAX_VALUE)) review("review stars", stars = stars)
+        review("a named review with no author or salt", mode = "NAMED")
+        review("a review of a seller with no preimage", statement = bill)
+
+        for (reason in listOf("STARS_OUT_OF_RANGE", "PREIMAGE_MISSING", "MALFORMED_INPUT", "MALFORMED_REVIEW_TAG", "MALFORMED_JSON")) {
+            assertTrue(reason in reasons, "§19's refusal $reason must arrive through the crossing: $reasons")
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // The anchors.
     // -----------------------------------------------------------------------------------------
@@ -1724,6 +1885,7 @@ class JsRefusalByValueTest {
         `the message decoders return a rumor they are not for as a value`()
         `served bytes the bid builder and the acceptance check return hostile input as values`()
         `the deadline and board entry points return every hostile input as a value`()
+        `the review entry points return every hostile input as a value`()
 
         assertSweptExactly(returned)
 
@@ -1778,6 +1940,9 @@ class JsRefusalByValueTest {
             "DeadlineRefusal",
             // T57's: §7.5's deadline for acceptance, answered only by `buildAgreementAgainst`.
             "ProposalDeadlineRefusal",
+            // Decision W's: §19's review package, and the signed-event check under it.
+            "ReviewRejection",
+            "SignedEventRejection",
         )) {
             assertTrue(vocabulary in vocabularies, "$vocabulary was not reached: $vocabularies")
         }

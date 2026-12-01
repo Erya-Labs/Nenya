@@ -104,7 +104,57 @@ class IntegrationGuideTest {
 
         const val FEE_RECIPIENT_HEADING: String = "## The fee recipient's side"
 
-        val TRADE_HEADINGS: List<String> = listOf(BUYER_HEADING, PROVIDER_HEADING, FEE_RECIPIENT_HEADING)
+        /** Decision W: §19's reviews, walked in numbered steps with `Calls:` lines like the trade sections. */
+        const val REVIEWS_HEADING: String = "## Reviews"
+
+        val TRADE_HEADINGS: List<String> = listOf(BUYER_HEADING, PROVIDER_HEADING, FEE_RECIPIENT_HEADING, REVIEWS_HEADING)
+
+        /** The words that open [REVIEWS_HEADING]'s list of §13's review risks; its bullets after them are that list. */
+        const val REVIEW_RISKS_LEAD: String = "requires it to surface these residual risks"
+
+        /**
+         * The bullets of [REVIEWS_HEADING] in [text] after the line holding [REVIEW_RISKS_LEAD], each whitespace
+         * collapsed. A section without that line fails.
+         */
+        fun reviewRisksListed(text: String): List<String> {
+            val lines = section(text, REVIEWS_HEADING)
+            val lead = lines.indexOfFirst { REVIEW_RISKS_LEAD in it }
+            if (lead < 0) fail("`$REVIEWS_HEADING` has no line saying it `$REVIEW_RISKS_LEAD`")
+            return bullets(lines.drop(lead + 1))
+        }
+
+        /**
+         * Fails unless every one of decision W's entry points is on a `Calls:` line of [REVIEWS_HEADING] and
+         * that section's risk bullets are exactly [risks], once each, naming the difference.
+         */
+        fun assertReviewsSection(text: String, risks: List<String>) {
+            val called = tradeSteps(text, REVIEWS_HEADING).flatMap { it.calls }.toSet()
+            assertEquals(
+                emptySet(),
+                JsSurfaceTest.REVIEW_ENTRY_POINTS - called,
+                "decision W's entry points no `$CALLS` line of `$REVIEWS_HEADING` names",
+            )
+            val listed = reviewRisksListed(text)
+            assertEquals(listed.size, listed.toSet().size, "a risk listed twice in `$REVIEWS_HEADING`: $listed")
+            assertEquals(
+                emptySet<String>() to emptySet(),
+                (risks.toSet() - listed.toSet()) to (listed.toSet() - risks.toSet()),
+                "(§13 review risks `$REVIEWS_HEADING` does not list) to (bullets that are none of them)",
+            )
+        }
+
+        /** [text] with [name] removed from every `Calls:` line under [heading]. */
+        fun withoutCallEverywhere(text: String, heading: String, name: String): String {
+            val lines = text.lines().toMutableList()
+            val start = lines.indexOf(heading)
+            val end = (start + 1 until lines.size).firstOrNull { lines[it].startsWith("## ") } ?: lines.size
+            for (i in start + 1 until end) {
+                if (lines[i].trimStart().startsWith(CALLS)) {
+                    lines[i] = lines[i].replace(", `$name`", "").replace("`$name`, ", "").replace("`$name`", "")
+                }
+            }
+            return lines.joinToString("\n")
+        }
 
         const val CALLS: String = "Calls:"
 
@@ -1185,6 +1235,49 @@ class IntegrationGuideTest {
         assertNotEquals(guide, told)
         val failure = assertFailsWith<AssertionError> { assertCancelSaidBeyondTheBuyer(told, overview) }
         assertTrue(FEE_RECIPIENT_NOT_TOLD in failure.message.orEmpty(), "the failure names the fee recipient's sentence")
+    }
+
+    /**
+     * Decision W: `## Reviews` walks §19 in numbered steps whose `Calls:` lines name every one of the
+     * sixteen review entry points, and lists §13's review risks, read from the vendored specification,
+     * as its bullets after the line saying the client surfaces them. It sits between the fee recipient's
+     * section and `## What Nenya does not check`, whose bullets stay §13's first five alone.
+     */
+    @Test
+    fun `the reviews section calls every review entry point and lists section 13's review risks`() {
+        val risks = ResidualRisksTest.reviewRisks(ResidualRisksTest.vendored)
+        assertEquals(7, risks.size, "revision 1.17's §13 names seven review risks")
+        assertReviewsSection(guide, risks)
+        assertTradeSections(guide)
+        val lines = guide.lines()
+        val at = lines.indexOf(REVIEWS_HEADING)
+        assertTrue(at > lines.indexOf(FEE_RECIPIENT_HEADING), "`$REVIEWS_HEADING` follows `$FEE_RECIPIENT_HEADING`")
+        assertTrue(at < lines.indexOf(NOT_CHECKED_HEADING), "and comes before `$NOT_CHECKED_HEADING`")
+        assertResidualRisksListed(guide, ResidualRisksTest.residualRisks(ResidualRisksTest.vendored))
+    }
+
+    /**
+     * Negative control: any one review entry point dropped from every `Calls:` line of the section, any one
+     * risk bullet dropped, a bullet that is no risk, and the section renamed each fail.
+     */
+    @Test
+    fun `the reviews section without an entry point or a risk fails`() {
+        val risks = ResidualRisksTest.reviewRisks(ResidualRisksTest.vendored)
+        for (name in JsSurfaceTest.REVIEW_ENTRY_POINTS) {
+            val text = withoutCallEverywhere(guide, REVIEWS_HEADING, name)
+            assertNotEquals(guide, text, "`$REVIEWS_HEADING` calls `$name`")
+            assertFailsWith<AssertionError>("the section without `$name` must fail") { assertReviewsSection(text, risks) }
+        }
+        for (risk in risks) {
+            val first = risk.split(" ").take(6).joinToString(" ")
+            val index = guide.lines().indexOfFirst { it.startsWith("- $first") }
+            assertTrue(index >= 0, "the risk starting `$first` is a bullet")
+            val text = guide.lines().filterIndexed { i, _ -> i != index }.joinToString("\n")
+            assertFailsWith<AssertionError>("the section without `$first` must fail") { assertReviewsSection(text, risks) }
+        }
+        assertFailsWith<AssertionError> { assertReviewsSection(guide, risks + "a relay can lose a review") }
+        assertFailsWith<AssertionError> { assertReviewsSection(guide.replace(REVIEWS_HEADING, "## Ratings"), risks) }
+        assertFailsWith<AssertionError> { assertReviewsSection(guide.replace(REVIEW_RISKS_LEAD, "names"), risks) }
     }
 
     /** Negative control: a misplaced, doubled, stray or malformed `Calls:` line fails rather than being skipped. */

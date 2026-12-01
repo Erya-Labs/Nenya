@@ -164,6 +164,25 @@ class JsSurfaceTest {
             "JsFeeRecipientCopy",
             // T87's one: the fee recipient's `type=2` built from §8.7's copy, with the buyer's key to seal it to.
             "JsFeeRequest",
+            // Decision W's sixteen, §19's answers. `JsReviewStatement` is a handle: it holds a checked
+            // statement whose constructor is `internal`, so a page passes it back to `buildReview` and
+            // `reviewStatementTag` without reading it apart. The rest are read and never passed back.
+            "JsSignedEventResult",
+            "JsReviewStatement",
+            "JsStatementCheckResult",
+            "JsReviewStatementMessage",
+            "JsReviewStatementMessageResult",
+            "JsReviewStatementCheck",
+            "JsBillStatementCheck",
+            "JsReviewKeyTags",
+            "JsReviewRows",
+            "JsReviewCreatedAt",
+            "JsReview",
+            "JsReviewWithdrawal",
+            "JsReviewDecodeResult",
+            "JsScoreTally",
+            "JsScoreSummary",
+            "JsReviewScore",
         )
 
         /**
@@ -192,6 +211,8 @@ class JsSurfaceTest {
             "JsCapabilitiesKt",
             // T55's: §7.1's two procedures for a signer that answers later. Its helpers are private.
             "JsAsyncEnvelopeEntriesKt",
+            // Decision W's: §19's reviews. Its helpers are private.
+            "JsReviewEntriesKt",
         )
 
         /**
@@ -304,10 +325,10 @@ class JsSurfaceTest {
         )
 
         /**
-         * The fifty-one entry points this package exports: T42's thirteen, T43's six, T44's five,
+         * The sixty-seven entry points this package exports: T42's thirteen, T43's six, T44's five,
          * T47's one, T48's two, T49's three, T50's one, T51's one, T52's one, T53's one, T55's two,
          * T59's one, T60's two, T61's one, T65's one, T71's three, T72's one, T75's one, T76's one,
-         * T77's two, T86's one and T87's one.
+         * T77's two, T86's one, T87's one and decision W's sixteen.
          *
          * Pinned so the sweep cannot pass over a package whose entry points were renamed or removed,
          * and so the counts in T42's, T43's and T44's text are facts about the compiled library
@@ -387,6 +408,24 @@ class JsSurfaceTest {
             "proposalForFeeRecipient",
             // T87 — the fee recipient's `type=2` written from §8.7's copy, its order, terms and addressee read off it (decision T).
             "buildFeeRequestFromProposal",
+            // Decision W — §19's reviews: the signed-event check, the statements, the `type=7`, the
+            // two channel checks, the review values' rows, the review writer, its verification and the score.
+            "verifySignedEvent",
+            "buildBillStatement",
+            "buildOrderStatement",
+            "checkStatement",
+            "buildReviewStatementMessage",
+            "decodeReviewStatementMessage",
+            "checkReviewStatementMessage",
+            "checkBillStatement",
+            "readReviewKeyTags",
+            "reviewKeyTags",
+            "reviewStatementTag",
+            "buildReview",
+            "buildReviewWithdrawal",
+            "reviewCreatedAt",
+            "decodeReview",
+            "scoreReviews",
         )
 
         /**
@@ -403,6 +442,26 @@ class JsSurfaceTest {
             val covered = pinned + REFUSAL_BY_VALUE_EXEMPT
             return (ENTRY_POINTS - covered) to (covered - ENTRY_POINTS)
         }
+
+        /** Decision W's sixteen, for the same reason [T42_ENTRY_POINTS] exists. */
+        val REVIEW_ENTRY_POINTS: Set<String> = setOf(
+            "verifySignedEvent",
+            "buildBillStatement",
+            "buildOrderStatement",
+            "checkStatement",
+            "buildReviewStatementMessage",
+            "decodeReviewStatementMessage",
+            "checkReviewStatementMessage",
+            "checkBillStatement",
+            "readReviewKeyTags",
+            "reviewKeyTags",
+            "reviewStatementTag",
+            "buildReview",
+            "buildReviewWithdrawal",
+            "reviewCreatedAt",
+            "decodeReview",
+            "scoreReviews",
+        )
 
         /** T87's one, for the same reason [T42_ENTRY_POINTS] exists. */
         val T87_ENTRY_POINTS: Set<String> = setOf("buildFeeRequestFromProposal")
@@ -619,11 +678,13 @@ class JsSurfaceTest {
         assertEquals(13, T42_ENTRY_POINTS.size, "T42's text says thirteen")
         assertEquals(5, T44_ENTRY_POINTS.size, "T44's text names three gaps and five entry points")
         assertEquals(
-            51,
+            67,
             ENTRY_POINTS.size,
-            "T87's one on top of T86's one on top of T77's two on top of T76's one on top of T75's one on top of T72's one on top of T71's three on top of T65's one on top of T61's one on top of T60's two on top of T59's one on top of T55's two on top of T53's one on top of T52's one on top of T51's one on top of T50's one on top of T49's three on top of T48's two on top of T47's one on top of T44's five " +
+            "decision W's sixteen on top of T87's one on top of T86's one on top of T77's two on top of T76's one on top of T75's one on top of T72's one on top of T71's three on top of T65's one on top of T61's one on top of T60's two on top of T59's one on top of T55's two on top of T53's one on top of T52's one on top of T51's one on top of T50's one on top of T49's three on top of T48's two on top of T47's one on top of T44's five " +
                 "on top of T43's six on top of T42's thirteen",
         )
+        assertEquals(16, REVIEW_ENTRY_POINTS.size, "decision W's reviews cross sixteen")
+        assertTrue(REVIEW_ENTRY_POINTS.all { it in ENTRY_POINTS }, "decision W's sixteen are exported")
         assertEquals(1, T87_ENTRY_POINTS.size, "T87's text crosses one")
         assertTrue(T87_ENTRY_POINTS.all { it in ENTRY_POINTS }, "T87's `buildFeeRequestFromProposal` is exported")
         assertEquals(1, T86_ENTRY_POINTS.size, "T86's text crosses one")
@@ -676,7 +737,8 @@ class JsSurfaceTest {
                 T49_ENTRY_POINTS - T50_ENTRY_POINTS - T51_ENTRY_POINTS - T52_ENTRY_POINTS -
                 T53_ENTRY_POINTS - T55_ENTRY_POINTS - T59_ENTRY_POINTS - T60_ENTRY_POINTS -
                 T61_ENTRY_POINTS - T65_ENTRY_POINTS - T71_ENTRY_POINTS - T72_ENTRY_POINTS -
-                T75_ENTRY_POINTS - T76_ENTRY_POINTS - T77_ENTRY_POINTS - T86_ENTRY_POINTS - T87_ENTRY_POINTS).size,
+                T75_ENTRY_POINTS - T76_ENTRY_POINTS - T77_ENTRY_POINTS - T86_ENTRY_POINTS - T87_ENTRY_POINTS -
+                REVIEW_ENTRY_POINTS).size,
             "T43's text says six: seal, open, the two settlement checks, openOrder and stepOrder",
         )
         assertTrue(T42_ENTRY_POINTS.all { it in ENTRY_POINTS }, "T42's thirteen are still exported")
@@ -707,7 +769,7 @@ class JsSurfaceTest {
             pinned.none { it in REFUSAL_BY_VALUE_EXEMPT },
             "an exempt entry point is also pinned as swept, so one of the two lists is not what it says",
         )
-        assertEquals(50, pinned.size, "fifty-one entry points less `capabilities`")
+        assertEquals(66, pinned.size, "sixty-seven entry points less `capabilities`")
     }
 
     /** The control for the test above: a pin missing any one entry point fails the equality. */
@@ -1114,6 +1176,69 @@ class JsSurfaceTest {
             setOf("id", "status", "specSections", "note"),
             "JsCapabilitiesEqualityTest.differences compares exactly these; a new getter must join it",
         )
+    }
+
+    /**
+     * The same for decision W's sixteen types: each one's getters are pinned here by name and count,
+     * and `JsReviewEqualityTest` asserts every one of them against the Kotlin answer it translates. A
+     * getter added to one of these types turns this red until it joins both.
+     *
+     * No review type publishes a preimage or a key's secret. A review of a provider carries the bill's
+     * preimage on the wire (§19.4), and `Review` drops it after checking it; a getter named for it
+     * here would put it one `console.log` away from a page's error reporter.
+     */
+    @Test
+    fun `the review comparisons cover every value decision W's types publish`() {
+        val compared = mapOf(
+            "JsSignedEventResult" to setOf("kind", "ok", "verified", "event", "idHex", "reason", "reasonVocabulary", "detail"),
+            "JsReviewStatement" to setOf(
+                "type", "role", "signer", "reviewKey", "counterparty", "paymentHashHex", "idHex", "json",
+            ),
+            "JsStatementCheckResult" to setOf("kind", "ok", "verified", "statement", "reason", "reasonVocabulary", "detail"),
+            "JsReviewStatementMessage" to setOf(
+                "sender", "idHex", "createdAtSeconds", "orderIdHex", "reviewKey", "reviewKeyBackup", "salt",
+                "statementJson", "event",
+            ),
+            "JsReviewStatementMessageResult" to setOf(
+                "kind", "ok", "reviewStatement", "reason", "reasonVocabulary", "tag", "detail",
+            ),
+            "JsReviewStatementCheck" to setOf(
+                "kind", "ok", "valid", "buyerReviewKey", "buyerSalt", "statement", "reason", "reasonVocabulary",
+                "tag", "detail",
+            ),
+            "JsBillStatementCheck" to setOf(
+                "kind", "ok", "valid", "statement", "reason", "reasonVocabulary", "tag", "detail",
+            ),
+            "JsReviewKeyTags" to setOf(
+                "kind", "ok", "reviewKey", "backup", "salt", "reason", "reasonVocabulary", "tag", "detail",
+            ),
+            "JsReviewRows" to setOf("kind", "ok", "rows", "reason", "reasonVocabulary", "detail"),
+            "JsReviewCreatedAt" to setOf("kind", "ok", "createdAtSeconds", "reason", "reasonVocabulary", "tag", "detail"),
+            "JsReview" to setOf(
+                "idHex", "subject", "author", "mode", "role", "stars", "reviewKey", "createdAtSeconds", "content",
+            ),
+            "JsReviewWithdrawal" to setOf("idHex", "subject", "author", "createdAtSeconds"),
+            "JsReviewDecodeResult" to setOf(
+                "kind", "ok", "verified", "review", "withdrawal", "reason", "reasonVocabulary", "detail",
+            ),
+            "JsScoreTally" to setOf("count", "points", "good", "okay", "bad"),
+            "JsScoreSummary" to setOf("total", "asSeller", "asBuyer"),
+            "JsReviewScore" to setOf("named", "anonymous", "counted", "notChecked"),
+        )
+        assertEquals(16, compared.size, "decision W's sixteen types")
+        assertTrue(compared.keys.all { it in CROSSED_OUT }, "every one is a read type")
+        for ((name, fields) in compared) {
+            assertEquals(
+                publishedPropertyNames(typeNamed(name), floor = fields.size),
+                fields,
+                "$name's getters; JsReviewEqualityTest compares exactly these, so a new one must join it",
+            )
+            for (property in fields) {
+                for (word in listOf("preimage", "secret")) {
+                    assertTrue(word !in property.lowercase(), "$name.$property names `$word`")
+                }
+            }
+        }
     }
 
     // -----------------------------------------------------------------------------------------

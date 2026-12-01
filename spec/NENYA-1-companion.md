@@ -31,6 +31,7 @@ NENYA-1 §0 names the current revision. No revision has changed the `["nenya", "
 | `1.14` | 2026-11-03 | §8.7: when an order whose `fee_msat` is not `0` enters `committed`, the buyer sends the fee recipient that order's `type=1`, unchanged, by §7.1's write procedure; the fee recipient does not treat the copy as evidence of an acceptance, a commitment or a payment. Before this revision nothing told a fee recipient that an order existed, so a fee-bearing order could not reach `awaiting_payment`. No tag, kind, state, transition or fee arithmetic changed, and the version tag is unchanged (Appendix B). `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1079–1093 to 1083–1097), its `(from, to)` pairs unchanged. |
 | `1.15` | 2026-11-04 | A fee is not enforced against the buyer (§8). §9.2: a buyer's order becomes `paid` only with a verified receipt from each payee with a non-zero expected amount, as before; a provider's release needs only a verified receipt for its own `payee=provider` request; the six checks do not bind a fee recipient in that role. §10.3: the release is sent once the evidence §9.2 requires for a release has verified, and a buyer MAY hold a release received before its order is `paid` and apply it then. §11's lead: §11.1 and §11.2 state the buyer's order, a provider MAY keep an order by the same table, and a fee recipient holds no order state in that role. §2, §8.5, §8.6, §13, §16.3 and §18 worded to match. No tag, kind, state, transition, fee arithmetic or evidence rule changed, and the version tag is unchanged (Appendix B). `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1083–1097 to 1095–1109), its `(from, to)` pairs unchanged. |
 | `1.16` | 2026-11-05 | A buyer's fee-bearing order waits for the fee request (§8.8). Without a valid fee request it does not reach `awaiting_payment`; while it waits in `committed` the buyer SHOULD NOT pay the provider's invoice; an implementation MUST surface the wait as *waiting for the fee request* and MUST offer a cancellation, sent to the provider as §11.2's sealed `type=3`; a fee request received once the order is `cancelled`, `expired` or `disputed` advances nothing, and the buyer MAY propose a new order, keeping a bid's `fee` term (§8.4). §7.5: `expiration` is also applied to an order not yet `paid`, which §11.2's rows already applied. §16.3 and §18 worded to match. No tag, kind, state, transition, fee arithmetic or evidence rule changed, and the version tag is unchanged (Appendix B). `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1095–1109 to 1114–1128), its `(from, to)` pairs unchanged. |
+| `1.17` | 2026-12-01 | `OPEN-6` closed as an OPTIONAL review primitive, a new §19. After an order, its buyer and its provider MAY review each other with 1 to 5 stars in a GammaMarkets `kind:31555` event, named or anonymous. Each review carries a closed-shape `kind:20404` statement signed by the person reviewed: the buyer's rides a new `kind:16` `type=7`, which advances no state, and the provider's rides its `type=2` as a `review_statement` tag; `review_key` and `review_salt` MUST NOT ride a `type=1`, which §8.7 forwards to the fee recipient. A review's signature and its statement's are verified, nothing unverified is shown or counted, and at most one review counts per statement, a named one first. §0, §1, §4.3, §4.5, §7.4, §7.5, §7.6, §9.1, §11.2, §12, §13, §15, §16, §17, §18 and Appendix B worded to match. No existing tag, kind, state, transition, fee arithmetic or evidence rule changed, and the version tag is unchanged (Appendix B, which now names a kind used only by an OPTIONAL feature as minor). `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1114–1128 to 1128–1142), its `(from, to)` pairs unchanged. |
 
 ## 1. Motivation and scope
 
@@ -271,8 +272,8 @@ deadlines now states what it runs from and what follows once it has passed.
 
 ### 11.4 Where escrow would go
 
-v1 is pay-on-delivery plus reputation. The buyer pays before receiving the key, so a provider can
-take the payment and withhold the key. The provider is publicly identified by its bid, the
+v1 is pay-on-delivery plus reputation (§19). The buyer pays before receiving the key, so a provider
+can take the payment and withhold the key. The provider is publicly identified by its bid, the
 commitment is signed, and the loss is bounded by the price; NENYA-1 §11.4 also recommends a visible
 cap on value transacted without escrow. `paid → disputed` is the only v1 transition acting on that
 risk. It is bound to `deliver_by` so that an abandoned order reaches a terminal, visible state at a
@@ -308,22 +309,28 @@ that model:
 - NIP-17 clients show order traffic as a direct-message thread: `kind:14` and `kind:15` normally,
   `kind:16` and `kind:17` as unknown kinds that are usually hidden.
 - GammaMarkets shares the `kind:16`/`kind:17` vocabulary and the `item`, `amount` and `payment` tag
-  shapes. Nenya adds `type=5`, `type=6`, `amount_msat`, `fee`, `payee` and order-scoped hash
-  commitments, and is stricter about evidence and static Lightning addresses. Each side parses the
-  other's messages up to unknown tags; one without `["nenya", "1"]` is not a Nenya order message.
+  shapes. Nenya adds `type=5`, `type=6`, `type=7`, `amount_msat`, `fee`, `payee` and order-scoped
+  hash commitments, and is stricter about evidence and static Lightning addresses. Each side parses
+  the other's messages up to unknown tags; one without `["nenya", "1"]` is not a Nenya order
+  message.
+- A Nenya review (§19) reuses GammaMarkets' `kind:31555` and its `rating` tag. GammaMarkets clients
+  look reviews up by a listing's `a:` `d` value, so they attach no Nenya review, whose `d` is `p:`
+  and a pubkey, to a listing.
 
 ## 16. Decisions, closed and open
 
 `OPEN-n` numbers are cited across NENYA-1, so none is ever changed. `OPEN-4`–`OPEN-8` keep their
-`1.0` numbers; `1.2` added `OPEN-9` and widened `OPEN-8` in place. The client-local policies that
-closed decisions permit (§8.1, §6.1) each carry their own visibility rule. Of the decisions in
-§16.3, §4.4 gives the reason for `SAT`, §4.3 for rejecting duplicate tags, §8 for a fee not enforced
-against the buyer and for a buyer's order that waits for the fee request, and §11.4 the cost of
-pay-on-delivery.
+`1.0` numbers; `1.2` added `OPEN-9` and widened `OPEN-8` in place, and `1.17` widened both in place
+again. The client-local policies that closed decisions permit are §8.1's fee limit and §6.1's
+private bidding, each with its own visibility rule, and whether to offer §19's reviews. Of the
+decisions in §16.3, §4.4 gives the reason for `SAT`, §4.3 for rejecting duplicate tags, §8 for a fee
+not enforced against the buyer and for a buyer's order that waits for the fee request, and §11.4
+the cost of pay-on-delivery.
 
 ### 16.1 Closed decisions
 
-All three were decided on 2026-09-09, in revision `1.1`.
+`OPEN-1`, `OPEN-2` and `OPEN-3` were decided on 2026-09-09, in revision `1.1`. `OPEN-6` was closed
+in revision `1.17`.
 
 `OPEN-1`, the request kind number (closed: `30404`). The kind is addressable because a request is
 edited and retracted by `(kind, pubkey, d)`.
@@ -358,9 +365,20 @@ that appears in no event, and a client can confirm more often.
 `OPEN-3`, public versus private bids as the default (closed: public is the default). Public bids
 give price discovery and a reputation trail. Private bids give the bidder anonymity but make the
 board look empty, and a visitor who sees no bids cannot tell an unserved market from an inactive
-one. With no escrow (§11.4), a record of public bids and deliveries is v1's only reputation
-material; a primitive over it is `OPEN-6`. Anonymity is why private bidding remains as a per-bid
-choice (§6.1).
+one. With no escrow (§11.4), a record of public bids and deliveries was v1's only reputation
+material until `OPEN-6` closed. Anonymity is why private bidding remains as a per-bid choice (§6.1).
+
+`OPEN-6`, reputation (closed: an optional review primitive, §19).
+
+| Candidate | For | Against | Outcome |
+|---|---|---|---|
+| GammaMarkets `kind:31555` reviews as published | existing marketplace clients read them | nothing ties a review to a trade, so anyone can review anyone | kind and `rating` tag reused |
+| A Nenya primitive | can show that the reviewer and the person reviewed were parties to one order | a new kind that other clients do not read | its statement and checks added to `kind:31555` |
+| None in v1, reputation left to the client | nothing to specify | without escrow (§11.4) reputation is a buyer's main protection, and each client would count it differently | rejected |
+
+Reviews are optional because a required feature would make earlier conformant implementations
+non-conformant without a version change. The reasons for the parts of §19 follow in this document's
+§19.
 
 ### 16.2 Still open
 
@@ -370,18 +388,102 @@ and §8.7.
 - `OPEN-5`, the `license` vocabulary. Candidates: SPDX identifiers, which are precise but shaped for
   software rather than commissioned work; a small enumeration such as `exclusive`, `non-exclusive`,
   `cc0` and `personal-use`; free text with no machine meaning.
-- `OPEN-6`, reputation. Candidates: GammaMarkets `kind:31555` reviews; a Nenya primitive; none in
-  v1, leaving reputation to the client, which has a real cost without escrow.
-- `OPEN-8`, the `type=5` and `type=6` assignments, which extend a vocabulary GammaMarkets defines.
-  Both are normative and usable now, since an unimplementable section is worse than a coordination
-  risk, and §7.4's rule for a foreign `type` keeps them safe meanwhile. Candidates: propose both
-  upstream before publication; move both to a Nenya-specific rumor kind, giving up `kind:16`
-  interoperability for them; treat the `nenya`-tag disambiguation as sufficient.
-- `OPEN-9`, registering `30404`. Candidates: file before publishing, which prevents a collision but
-  announces the project early; publish first and file later, which leaves a window in which the
-  number can be taken; never file, relying on Appendix B's migration, which `OPEN-1` accepted as
-  bounded. In `1.1` the question had no number and appeared in no index, so nothing would have
-  raised it before publication, after which it cannot be reversed.
+- `OPEN-8`, the `type=5`, `type=6` and `type=7` assignments, which extend a vocabulary GammaMarkets
+  defines. All three are normative and usable now, since an unimplementable section is worse than a
+  coordination risk, and §7.4's rule for a foreign `type` keeps them safe meanwhile. Candidates:
+  propose them upstream before publication; move them to a Nenya-specific rumor kind, giving up
+  `kind:16` interoperability for them; treat the `nenya`-tag disambiguation as sufficient.
+  Revision `1.17` added `type=7`.
+- `OPEN-9`, registering Nenya's kinds. Candidates: file before publishing, which prevents a
+  collision but announces the project early; publish first and file later, which leaves a window in
+  which the number can be taken; never file, relying on Appendix B's migration, which `OPEN-1`
+  accepted as bounded. In `1.1` the question had no number and appeared in no index, so nothing
+  would have raised it before publication, after which it cannot be reversed. Revision `1.17`
+  widened it from `30404` to the statement kind `20404` and to Nenya's use of `31555`, whose `p:`
+  `d` form GammaMarkets does not define.
+
+## 19. Reviews
+
+A review has to show that its author and the person reviewed were parties to one order, without
+telling the public which order. Each party therefore signs a statement for the other during the
+order, and the reviewer publishes it with the review. Most of §19 follows from what that statement
+may and may not reveal.
+
+The reviewer publishes a statement the other party wrote. If its shape were open, that party could
+add the listing, the amount, the order id or a line of text, and the reviewer's public review would
+carry them without the reviewer having seen them. Every statement therefore has an exact list of
+tags, empty `content` and `created_at` `0`, and the reviewer re-serialises it instead of copying the
+text it received. Any real timestamp would date the order: one drawn at random from the two days
+before signing still dates it to within two days, and the receiver cannot check that a random value
+was drawn honestly. `0` needs no clock, and nothing reads it. The cost is that a signer app that
+shows the date shows 1970. The kind lies in NIP-01's ephemeral range, so a relay that receives a
+statement on its own does not store it, and the `alt` tag tells the user of a signer that displays
+it what the signature permits.
+
+§8.7 has the buyer forward its `type=1`, unchanged, to the fee recipient. A fee recipient is often
+an operator that takes fees on many orders. With R on the proposal, it would hold R beside the
+buyer's key and could name the author of every anonymous review that buyer writes. R and the
+buyer's salt therefore ride the `type=7`, sent only after acceptance. Q rides the acceptance, which
+is never forwarded. Sending the buyer's statement only after acceptance also stops a provider from
+obtaining one with a counter-proposal it never accepts.
+
+An alternative considered let the holder of a review key sign a link naming the account that wrote
+a named review. One key could then name any number of accounts, each publishing a counted review of one
+order, and could name an account that never traded. The counterparty commitment binds exactly one
+public key, the one the subject saw in the order channel, and the salt keeps that key hidden until
+a named review reveals the salt. An anonymous review never reveals it.
+
+Each party has one review key per order, and the other party signs one statement for it. Counting
+at most one review per statement, a named one before an anonymous one, keeps one order from
+yielding more than one counted review in either direction. A statement is named by its review key
+and its counterparty commitment together, and only the holder of the key, or the account the
+commitment names with its salt, can add a review to that group. Grouping by the review key alone
+was rejected: the key is public in every review, so the person reviewed could sign a second
+statement for it, committing to an account of its own, whose newer named review would then replace
+the reviewer's, named or anonymous. Under the statement grouping that review only adds a
+self-review, which §13 already names. Muting is applied after this step:
+applied before it, a muted author's named review would let the anonymous review of the same order
+count instead. The newest version per author and `d` is chosen before the other checks, so a
+withdrawal or a newer, invalid version cannot be undone by an older copy that a relay kept. Copies
+whose signature fails are dropped before that choice, because anyone can publish a copy with a bad
+signature under another author's key, and a relay the subject chose could serve one to hide a real
+review.
+
+For an anonymous review, the review key's signature is the only proof that the reviewer wrote it.
+Without checking it, anyone could copy the statement and preimage out of a real review, set the
+author to the review key, change the rating and publish the result. Checking the statement's
+signature alone does not prevent this. Reviews have no fallback like the channel's
+authenticated-by-decryption, so a review whose signatures could not be checked is neither shown nor
+counted.
+
+A review of a provider has to show that the reviewer paid. The preimage does so with one SHA-256,
+and the buyer can check the whole bill statement before paying, since the payment hash in it must
+be the invoice's. The alternative was a salted proof: the statement would bind a hash of the
+preimage combined with a secret salt, and the review would reveal only an intermediate value, which
+routing nodes could not match. The buyer, however, could check that value only after paying, so a
+provider that signed a false one would block the review and the buyer would learn of it too late.
+The preimage was kept, with its cost stated in §13: the payer's wallet provider and the Lightning
+nodes that carried the payment can match a review of a provider to that payment, and the payer's
+wallet provider can also learn which node belongs to the provider's key. Because the preimage becomes
+public, §13 rules out carrying one from which a deliverable key is derived.
+
+The bill statement rides the provider's `type=2` rather than a message of its own, so it cannot
+arrive before or after the invoice it names. A provider whose buyer sent no statement still sends
+its invoice: a buyer whose signer refused the statement, or whose client does not implement §19,
+would otherwise hold up the order. `d` is `p:` and the subject's key, so a named reviewer has one
+review per person and each review key has one; it cannot collide with GammaMarkets' `a:` reviews of
+a listing. A named review of a later order with the same person therefore replaces the earlier one.
+A review's `created_at` is the start of the UTC day, so it dates the review only to the day; an
+edit takes the previous value plus one when that is later, so it still replaces the earlier
+version, and it keeps its statement, so a reviewer's later orders with the same person are not
+revealed through edits. Anonymous reviews are published after a random delay, on a connection that
+carries nothing else and does not authenticate, because the time, the connection and the relay set
+can each name the author. They are built when they are published, so their `created_at` dates the
+publication rather than the order.
+
+The secret of a review key leaves the client only to the user's own signer, which encrypts it to
+the user's own key; the encrypted copy rides the party's own `review_key` tag, so a new device that
+replays the order channel recovers it. The counterparty cannot decrypt it and ignores it.
 
 ## Appendix A. A complete worked order
 

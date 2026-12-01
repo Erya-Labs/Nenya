@@ -134,6 +134,9 @@ class ChannelStructureTest {
             // T86's §8.7 copy of the `type=1` for the fee recipient (decision T).
             "FeeRecipientCopy",
             "FeeRecipientCopy\$Companion",
+            // §19's `type=7` review statement, read back.
+            "ReviewStatementMessage",
+            "ReviewStatementMessage\$Companion",
         )
 
         /**
@@ -248,6 +251,13 @@ class ChannelStructureTest {
             // T51: the same §8.1 `fee` recipient `RumorWriter.proposal` takes, passed through to it
             // unchanged. The listing's coordinate replaces `item`; no other value is added.
             "ListingOrderWriter.proposal",
+            // §19's `type=7`, category 6: the buyer's own review key, key backup, salt and signed
+            // statement, written into tags. Each is checked for form and none is read as a term.
+            "RumorWriter.reviewStatement",
+            // The same four values read back off an attributed `type=7`, held for the provider's
+            // §19 check in the review package. Nothing in this package decides anything on them;
+            // the constructor is `internal` and its one caller is `ReviewStatementMessage.decode`.
+            "ReviewStatementMessage.<init>",
         )
 
         /**

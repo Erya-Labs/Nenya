@@ -10,6 +10,7 @@ import dev.eryalabs.nenya.channel.OrderBinding
 import dev.eryalabs.nenya.channel.OrderProposal
 import dev.eryalabs.nenya.channel.OrderStatusMessage
 import dev.eryalabs.nenya.channel.PrivateBid
+import dev.eryalabs.nenya.channel.ReviewStatementMessage
 import dev.eryalabs.nenya.channel.RumorWriterFixtures
 import dev.eryalabs.nenya.channel.RumorWriterFixtures.Shape
 import dev.eryalabs.nenya.listing.Listing
@@ -117,7 +118,7 @@ abstract class PortableHostileInputSweepTest {
     }
 
     /**
-     * One of §7's seven decoders over an [AttributedRumor.Bound]: the label the JVM reflection check
+     * One of §7's eight decoders over an [AttributedRumor.Bound]: the label the JVM reflection check
      * names it by, the fixture shape whose rumors are its own, and the call.
      */
     internal class RumorDecoder(
@@ -127,7 +128,7 @@ abstract class PortableHostileInputSweepTest {
     )
 
     /**
-     * The seven, in one list both halves of the sweep read: the reach floor here, and the JVM
+     * The eight, in one list both halves of the sweep read: the reach floor here, and the JVM
      * sweep and its reflection equality in `HostileInputSweepTest`. `kind:14` has none — §7.4 puts
      * chat outside the required set, and `attribute` answers it as [AttributedRumor.Chat].
      */
@@ -147,6 +148,9 @@ abstract class PortableHostileInputSweepTest {
             PaymentRequest.decode(rumor, splitFor(case))
         },
         RumorDecoder("PaymentReceipt\$Companion.decode", Shape.RECEIPT) { rumor, _ -> PaymentReceipt.decode(rumor) },
+        RumorDecoder("ReviewStatementMessage\$Companion.decode", Shape.REVIEW_STATEMENT) { rumor, _ ->
+            ReviewStatementMessage.decode(rumor)
+        },
     )
 
     /**
@@ -511,6 +515,13 @@ abstract class PortableHostileInputSweepTest {
                         receipt.preimage,
                         "$rumor: preimage",
                     )
+                }
+                Shape.REVIEW_STATEMENT -> {
+                    val message = ReviewStatementMessage.decode(bound)
+                    assertEquals(case.order, message.order, "$rumor: order")
+                    assertEquals(case.reviewKey, message.reviewKey, "$rumor: review key")
+                    assertEquals(case.reviewSalt, message.salt, "$rumor: salt")
+                    assertEquals(case.statement, message.statement, "$rumor: statement")
                 }
             }
         }

@@ -9,13 +9,14 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
- * §16.2: "Implementations MUST surface `OPEN-4` through `OPEN-7` as configuration or as an explicit
- * "unsupported" state, never as a silent default, and MUST document the value used." [Capabilities.OPEN_ITEMS]
- * is that surface.
+ * §16.2: "Implementations MUST surface `OPEN-4`, `OPEN-5` and `OPEN-7` as configuration or as an
+ * explicit "unsupported" state, never as a silent default, and MUST document the value used."
+ * [Capabilities.OPEN_ITEMS] is that surface.
  *
- * [openRange] reads the range out of that sentence and [openHeadings] the `#### `OPEN-n`` headings under
- * §16.2; [problems] holds a list of ids to both. Every helper takes the specification as text, so each
- * control runs on text built here from the live specification.
+ * [openRange] reads the ids out of that sentence — a list such as "`OPEN-4`, `OPEN-5` and `OPEN-7`",
+ * or a range "`OPEN-4` through `OPEN-7`" as earlier revisions wrote it — and [openHeadings] the
+ * `#### `OPEN-n`` headings under §16.2; [problems] holds a list of ids to both. Every helper takes the
+ * specification as text, so each control runs on text built here from the live specification.
  */
 class OpenItemsTest {
 
@@ -24,6 +25,10 @@ class OpenItemsTest {
         const val HEADING: String = "### 16.2 Still open"
 
         private val RANGE = Regex("""MUST surface `OPEN-(\d+)` through `OPEN-(\d+)`""")
+
+        private val LIST = Regex("""MUST surface ((?:`OPEN-\d+`(?:, | and ))*`OPEN-\d+`)""")
+
+        private val OPEN_ID = Regex("""`(OPEN-\d+)`""")
 
         private val OPEN_HEADING = Regex("""^#### `(OPEN-\d+)`""")
 
@@ -37,15 +42,25 @@ class OpenItemsTest {
             return lines.drop(starts.single() + 1).takeWhile { !it.startsWith("## ") && !it.startsWith("### ") }
         }
 
-        /** The ids §16.2's MUST-surface sentence names, from the first to the last inclusive. One such sentence or it throws. */
+        /**
+         * The ids §16.2's MUST-surface sentence names, in its order: a range from the first to the last
+         * inclusive, or a list. One such sentence or it throws.
+         */
         fun openRange(spec: String): List<String> {
             require(spec.lines().count { it.trimEnd() == HEADING } == 1) { "expected one \"$HEADING\"" }
             val text = section(spec, "16.2").joinToString(" ").split(Regex("""\s+""")).filter { it.isNotEmpty() }.joinToString(" ")
-            val matches = RANGE.findAll(text).toList()
-            require(matches.size == 1) { "expected one MUST-surface range in §16.2, found ${matches.size}" }
-            val (first, last) = matches.single().destructured
-            require(first.toInt() <= last.toInt()) { "an empty range: OPEN-$first through OPEN-$last" }
-            return (first.toInt()..last.toInt()).map { "OPEN-$it" }
+            val ranges = RANGE.findAll(text).toList()
+            if (ranges.isNotEmpty()) {
+                require(ranges.size == 1) { "expected one MUST-surface range in §16.2, found ${ranges.size}" }
+                val (first, last) = ranges.single().destructured
+                require(first.toInt() <= last.toInt()) { "an empty range: OPEN-$first through OPEN-$last" }
+                return (first.toInt()..last.toInt()).map { "OPEN-$it" }
+            }
+            val lists = LIST.findAll(text).toList()
+            require(lists.size == 1) { "expected one MUST-surface sentence in §16.2, found ${lists.size}" }
+            val ids = OPEN_ID.findAll(lists.single().groupValues[1]).map { it.groupValues[1] }.toList()
+            require(ids.toSet().size == ids.size) { "an id named twice: $ids" }
+            return ids
         }
 
         /** The `OPEN-n` of every `####` heading under §16.2, in order. */
@@ -67,10 +82,14 @@ class OpenItemsTest {
         val publishedIds: List<String> get() = Capabilities.OPEN_ITEMS.map { it.id }
     }
 
-    @JsName("s16_2_names_open_4_through_open_7")
+    @JsName("s16_2_names_open_4_open_5_and_open_7")
     @Test
-    fun `§16_2 names OPEN-4 through OPEN-7`() {
-        assertEquals(listOf("OPEN-4", "OPEN-5", "OPEN-6", "OPEN-7"), openRange(vendored), "the parser control")
+    fun `§16_2 names OPEN-4, OPEN-5 and OPEN-7`() {
+        assertEquals(listOf("OPEN-4", "OPEN-5", "OPEN-7"), openRange(vendored), "the parser control")
+        // The range form earlier revisions used still reads, so the parser is not fitted to one sentence.
+        val ranged = vendored.replace(Regex("""`OPEN-4`,\s+`OPEN-5`\s+and\s+`OPEN-7`"""), "`OPEN-4` through `OPEN-7`")
+        assertNotEquals(vendored, ranged, "the control must change the sentence")
+        assertEquals(listOf("OPEN-4", "OPEN-5", "OPEN-6", "OPEN-7"), openRange(ranged))
         assertTrue(openHeadings(vendored).containsAll(openRange(vendored)), "every id in the range has its heading")
     }
 
@@ -99,12 +118,12 @@ class OpenItemsTest {
         assertTrue("`OPEN-5`" !in section(vendored, "9.4").joinToString("\n"))
     }
 
-    @JsName("a_range_edited_to_open_8_fails")
+    @JsName("a_list_edited_to_add_open_8_fails")
     @Test
-    fun `a range edited to OPEN-8 fails`() {
-        val edited = vendored.replace(Regex("""through\s+`OPEN-7`"""), "through `OPEN-8`")
+    fun `a list edited to add OPEN-8 fails`() {
+        val edited = vendored.replace(Regex("""`OPEN-5`\s+and\s+`OPEN-7`"""), "`OPEN-5`, `OPEN-7` and `OPEN-8`")
         assertNotEquals(vendored, edited, "the control must change the sentence")
-        assertEquals(listOf("OPEN-4", "OPEN-5", "OPEN-6", "OPEN-7", "OPEN-8"), openRange(edited))
+        assertEquals(listOf("OPEN-4", "OPEN-5", "OPEN-7", "OPEN-8"), openRange(edited))
         assertTrue(problems(publishedIds, edited).isNotEmpty())
     }
 
@@ -118,9 +137,9 @@ class OpenItemsTest {
     @JsName("an_id_with_no_heading_under_s16_2_fails")
     @Test
     fun `an id with no heading under §16_2 fails`() {
-        val edited = vendored.replace("#### `OPEN-6`", "#### Reputation")
+        val edited = vendored.replace("#### `OPEN-5`", "#### Licences")
         assertNotEquals(vendored, edited, "the control must change the heading")
-        assertEquals(listOf("OPEN-6 has no heading under §16.2"), problems(publishedIds, edited))
+        assertEquals(listOf("OPEN-5 has no heading under §16.2"), problems(publishedIds, edited))
     }
 
     @JsName("a_s16_2_the_parser_cannot_read_is_refused_never_guessed")

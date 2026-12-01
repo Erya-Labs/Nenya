@@ -942,6 +942,11 @@ public class OrderMachine(
                 "§7.4: type=4 is GammaMarkets' shipping update, reserved in Nenya v1, which MUST " +
                 "NOT emit it and MUST ignore it on read"
 
+        event is OrderEvent.ReviewStatement ->
+            TransitionRejection.EVENT_ADVANCES_NO_STATE to
+                "§11.2: a kind:16 type=7 review statement (§19) MUST advance no state, in any state, " +
+                "from any key; it is not an acceptance, a cancellation, or evidence of anything"
+
         event is OrderEvent.StatusUpdate &&
             event.status != OrderState.ACCEPTED &&
             event.status != OrderState.CANCELLED ->

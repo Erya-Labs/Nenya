@@ -77,14 +77,14 @@ class JsMessageEqualityTest {
     @JsName("decodePrivateBid_crosses_section_6_1_s_private_bid")
     fun `decodePrivateBid crosses §6_1's private bid`() {
         var decoded = 0
-        for (case in RumorWriterFixtures.cases(CORPUS * 8)) {
+        for (case in RumorWriterFixtures.cases(CORPUS * RumorWriterFixtures.Shape.entries.size)) {
             if (case.shape != RumorWriterFixtures.Shape.PRIVATE_BID) continue
             val rumor = RumorWriterFixtures.bound(RumorWriterFixtures.build(case))
             val crossed = privateBidBothWays("$case", rumor)
             assertTrue(crossed.ok, "$case: a written private bid must decode: ${crossed.reason}")
             decoded++
         }
-        assertEquals(CORPUS, decoded, "one private bid per eight cases")
+        assertEquals(CORPUS, decoded, "one private bid per cycle of the writer corpus's shapes")
     }
 
     /** §6.1's refusals cross as values equal to the Kotlin decoder's: a `type=1`, and no `price`. */
@@ -110,7 +110,7 @@ class JsMessageEqualityTest {
     @Test
     @JsName("decodePrivateBid_crosses_a_bid_whose_expiration_follows_its_deliver_by")
     fun `decodePrivateBid crosses a bid whose expiration follows its deliver_by`() {
-        val case = RumorWriterFixtures.cases(CORPUS * 8)
+        val case = RumorWriterFixtures.cases(CORPUS * RumorWriterFixtures.Shape.entries.size)
             .first { it.shape == RumorWriterFixtures.Shape.PRIVATE_BID && it.terms?.deliverBy != null }
         val deliverBy = case.terms?.deliverBy ?: fail("$case carries a deliver_by")
         val tags = RumorWriterFixtures.build(case).tags.filter { it[0] != "expiration" } +

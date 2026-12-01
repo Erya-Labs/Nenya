@@ -59,6 +59,7 @@ term naming such a fee recipient is not proposed.
 | `kind:17` | buyer | payment receipt |
 | `kind:15` | provider | release of the deliverable |
 | `kind:14`, `kind:16` `type=6` | either, bidder | chat and private bid; neither advances state |
+| `kind:16` `type=7` | buyer | optional review statement; advances no state |
 
 Details: §7, §8.1.
 
@@ -176,15 +177,34 @@ delivery of the committed bytes, not the file's quality.
 
 Details: §10.
 
+## Reviews
+
+Reviews are optional. After an order, the buyer and the provider can each review the other with
+one to five stars and optional text, in a GammaMarkets `kind:31555` event. Each review carries a
+statement (`kind:20404`) signed by the person reviewed, who gives it to the other party in the
+order channel: the buyer's in a `kind:16` `type=7`, the provider's inside its payment request. A
+review of a provider also carries the preimage of the buyer's payment as proof of payment.
+
+For each review the reviewer chooses a mode. A named review shows that the two traded, but not the
+listing, amount or order id. An anonymous review is signed by a key made for that order and shows
+who was reviewed but not by whom. Readers verify every signature and count at most one review per
+order and party. In the score, 4 or 5 stars count +1, 3 counts 0 and 1 or 2 count −1; anonymous
+reviews are counted apart from it. Anyone can review themselves from extra accounts, and the person
+reviewed always knows who wrote a review of them.
+
+Details: §12, §13, §19.
+
 ## Exclusions
 
 - No custody, no escrow in v1, and no arbitration.
 - No index server, relay, blob server, mint or push server operated or named by the protocol.
 - No fee to the specification's author, no default fee recipient, and no identity verification.
-- No trade identifiers in invoices or public events, no secrets in logs, and no location tags.
+- No trade identifiers in invoices or public events, except what an optional review carries: the
+  reviewed party's key, the reviewer's key if the review is named, and, in a review of a provider,
+  the payment hash and preimage. No secrets in logs, and no location tags.
 - No protocol-level moderation, no NIP-04, no zap receipts as evidence, and no floating-point money.
 
-Details: §12, §14.
+Details: §12, §14, §19.
 
 ## Further reading
 

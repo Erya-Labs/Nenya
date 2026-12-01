@@ -58,6 +58,17 @@ public object NenyaKind {
     public const val RECEIPT: Int = 17
 
     /**
+     * Review statement (§19): signed by the subject of a review, never published on its own.
+     *
+     * In the ephemeral range, so a relay that receives a leaked one does not store it. A statement
+     * travels only inside a sealed `kind:16` and inside a `kind:31555` review.
+     */
+    public const val STATEMENT: Int = 20404
+
+    /** Review (§19): GammaMarkets' addressable review kind, with a `p:` prefixed `d` value. */
+    public const val REVIEW: Int = 31555
+
+    /**
      * The three **listing** kinds, and the whole of §5.3's "Card. and Requirement are listing
      * rules" clause reduced to a membership test.
      */
@@ -83,6 +94,9 @@ public object NenyaKind {
 
         /** Private bid (§6.1). The only `type` that carries no `order` tag. */
         public const val PRIVATE_BID: Int = 6
+
+        /** Review statement, from the buyer to the provider (§19). Advances no state. */
+        public const val REVIEW_STATEMENT: Int = 7
     }
 }
 

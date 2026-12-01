@@ -27,22 +27,35 @@ class ResidualRisksTest {
 
         const val MARKER: String = "Implementations MUST surface these residual risks: "
 
+        /** The opening of §13's paragraph on the risks an implementation offering §19's reviews surfaces. */
+        const val REVIEW_MARKER: String =
+            "An implementation that offers reviews (§19) MUST also surface these residual risks: "
+
         /**
          * The residual-risk clauses of [spec]'s §13, in order, whitespace collapsed and the final `.` removed.
          *
          * Refuses rather than guesses: no §13 or two of them, no paragraph opening [MARKER] or two, a
          * paragraph not ending `.`, an empty clause or a repeated one each throws.
          */
-        fun residualRisks(spec: String): List<String> {
+        fun residualRisks(spec: String): List<String> = clauses(spec, MARKER)
+
+        /**
+         * The same for the paragraph opening [REVIEW_MARKER]: the risks a client offering §19's reviews
+         * surfaces besides [residualRisks]. `IntegrationGuideTest` holds the bullets of the guide's
+         * `## Reviews` section equal to these.
+         */
+        fun reviewRisks(spec: String): List<String> = clauses(spec, REVIEW_MARKER)
+
+        private fun clauses(spec: String, marker: String): List<String> {
             val lines = spec.lines()
             val starts = lines.indices.filter { lines[it].trimEnd() == HEADING }
             require(starts.size == 1) { "expected one \"$HEADING\" section, found ${starts.size}" }
             val section = lines.drop(starts.single() + 1).takeWhile { !it.startsWith("## ") }
             val paragraphs = section.joinToString("\n").split(Regex("""\n\s*\n"""))
                 .map { it.split(Regex("""\s+""")).filter { word -> word.isNotEmpty() }.joinToString(" ") }
-            val sentences = paragraphs.filter { it.startsWith(MARKER) }
-            require(sentences.size == 1) { "expected one paragraph opening \"$MARKER\", found ${sentences.size}" }
-            val body = sentences.single().removePrefix(MARKER)
+            val sentences = paragraphs.filter { it.startsWith(marker) }
+            require(sentences.size == 1) { "expected one paragraph opening \"$marker\", found ${sentences.size}" }
+            val body = sentences.single().removePrefix(marker)
             require(body.endsWith(".")) { "the residual risks must end \".\"" }
             val clauses = body.removeSuffix(".").split("; ")
             require(clauses.none { it.isBlank() }) { "an empty clause in the residual risks" }
@@ -67,6 +80,33 @@ class ResidualRisksTest {
             ),
             risks,
         )
+    }
+
+    @JsName("section_13_names_seven_more_residual_risks_for_a_client_that_offers_reviews")
+    @Test
+    fun `section 13 names seven more residual risks for a client that offers reviews`() {
+        val risks = reviewRisks(vendored)
+        assertEquals(
+            listOf(
+                "a person can review themselves from extra accounts, in either mode, and only a named review " +
+                    "lets a reader weigh who wrote it",
+                "the person reviewed knows who wrote a review of them, an anonymous one included, and could prove it",
+                "a review of a provider publishes the payment hash and preimage of the buyer's payment, which " +
+                    "wallet providers and the Lightning nodes that carried the payment can match to that payment, " +
+                    "and from which the payer's wallet provider can learn which node belongs to the provider's key",
+                "people who saw the public bids on a listing may guess who wrote a review and what the order was",
+                "a review's day is public, and relays see when it arrives and from which network address",
+                "a named review shows that its author and the person reviewed traded, and on which day, which " +
+                    "narrows who wrote an anonymous review of its author",
+                "a fee recipient holds the `type=1` of each order it takes a fee on (§8.7) and can match an " +
+                    "anonymous review's subject and day to those orders",
+            ),
+            risks,
+        )
+        assertEquals(emptySet(), risks.toSet() intersect residualRisks(vendored).toSet(), "the two lists are apart")
+        assertFailsWith<IllegalArgumentException>("no review paragraph") {
+            reviewRisks(vendored.replace(REVIEW_MARKER, "An implementation that offers reviews (§19) should mention: "))
+        }
     }
 
     /** The vendored specification with its residual-risk paragraph's first line passed through [edit], which must change it. */

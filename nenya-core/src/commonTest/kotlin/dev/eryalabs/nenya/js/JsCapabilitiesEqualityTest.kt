@@ -204,7 +204,7 @@ class JsCapabilitiesEqualityTest {
             assertEquals(emptyList(), differences(crossed(items[index]), item), "${item.id} crossed differently")
         }
         assertEquals(Capabilities.OPEN_ITEMS.map { it.id }, items.map { it.id }, "§16.2's order")
-        assertEquals(listOf("OPEN-4", "OPEN-5", "OPEN-6", "OPEN-7"), items.map { it.id })
+        assertEquals(listOf("OPEN-4", "OPEN-5", "OPEN-7"), items.map { it.id })
         // Non-vacuity: every status crossed is the enum's one constant, and every set and note is non-empty.
         assertEquals(setOf(OpenItemStatus.UNSUPPORTED.name), items.map { it.status }.toSet())
         assertTrue(items.all { it.specSections.isNotEmpty() && it.note.isNotEmpty() }, "every open item cites a section and has a note")

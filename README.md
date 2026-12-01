@@ -16,11 +16,13 @@ JavaScript. Other implementations can be written against the specification alone
 
 ## Status
 
-- The specification is a draft: NENYA-1 version `1`, revision `1.16`.
+- The specification is a draft: NENYA-1 version `1`, revision `1.17`.
 - The library is a proof of concept. It is not published to any package registry and is not
   intended for production use.
-- The request kind `30404` is not registered in the nostr kind registry (`OPEN-9`).
-- Decisions `OPEN-4` to `OPEN-9` are open. §16.2 of the specification indexes them.
+- The request kind `30404` and the review statement kind `20404` are not registered in the nostr
+  kind registry, and Nenya's use of the review kind `31555` is not recorded there (`OPEN-9`).
+- Decisions `OPEN-4`, `OPEN-5`, `OPEN-7`, `OPEN-8` and `OPEN-9` are open. §16.2 of the
+  specification indexes them.
 - A [fork of the Coracle client](https://github.com/Erya-Labs/coracle/tree/marketplace) trades
   end to end against the JavaScript build. Its
   [trade guide](https://github.com/Erya-Labs/coracle/blob/marketplace/MARKETPLACE.md) lists the
@@ -46,7 +48,9 @@ NENYA-1 specifies:
 - a signed fee term;
 - payment evidence: a Lightning preimage whose SHA-256 equals the invoice's payment hash,
   verified locally;
-- a hash commitment on the deliverable, made before payment.
+- a hash commitment on the deliverable, made before payment;
+- optional reviews: GammaMarkets `kind:31555` events, each carrying a `kind:20404` statement
+  signed by the person reviewed.
 
 Out of scope (§14 of the specification): custody, escrow, arbitration, index servers, operated
 relays or blob servers, identity verification, content moderation, and any fee or protocol role

@@ -325,6 +325,7 @@ class RumorWriterPropertyTest {
         RumorWriterFixtures.Shape.ORDER_UPDATE -> OrderMessageKind.STATUS_UPDATE.type.toString()
         RumorWriterFixtures.Shape.COMMITMENT -> OrderMessageKind.DELIVERY_COMMITMENT.type.toString()
         RumorWriterFixtures.Shape.PRIVATE_BID -> OrderMessageKind.PRIVATE_BID.type.toString()
+        RumorWriterFixtures.Shape.REVIEW_STATEMENT -> OrderMessageKind.REVIEW_STATEMENT.type.toString()
         else -> null
     }
 
@@ -388,6 +389,11 @@ class RumorWriterPropertyTest {
         put(
             RumorWriterFixtures.Shape.RECEIPT,
             PaymentWriter.RECEIPT_TAG_ORDER - PaymentWriter.receiptRequiredTags().toSet(),
+        )
+        // §19's `type=7` requires every tag it carries, so it has no optional row.
+        put(
+            RumorWriterFixtures.Shape.REVIEW_STATEMENT,
+            RumorWriter.REVIEW_STATEMENT_TAG_ORDER - ReviewStatementMessage.requiredTags().toSet(),
         )
     }
 }

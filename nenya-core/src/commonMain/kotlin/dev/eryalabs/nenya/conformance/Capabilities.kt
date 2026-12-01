@@ -10,7 +10,7 @@ import dev.eryalabs.nenya.platform.declaringEnumSimpleName
 import dev.eryalabs.nenya.seam.SeamCapability
 
 /**
- * What this library did with one of §17's ten conformance items.
+ * What this library did with one of §17's numbered conformance items.
  *
  * Three answers rather than two, for the same reason
  * [dev.eryalabs.nenya.seam.SeamAnswer] has three: §17's last paragraph requires an
@@ -19,7 +19,7 @@ import dev.eryalabs.nenya.seam.SeamCapability
  * draw. An item half-done reported as done is the §17 over-claim; an item half-done reported
  * as absent throws away a fact the caller needs.
  *
- * §17 itself is all-or-nothing — an implementation is conformant only if it does all ten — so
+ * §17 itself is all-or-nothing — an implementation is conformant only if it does every one — so
  * [PARTIAL] is **not** a claim of conformance on that item. It is a claim about which half.
  */
 public enum class ConformanceStatus {
@@ -54,7 +54,7 @@ public enum class ConformanceStatus {
 }
 
 /**
- * One of §17's ten numbered conformance items, with a status this library can defend and the
+ * One of §17's numbered conformance items, with a status this library can defend and the
  * machine-checkable evidence for it.
  *
  * ### Why every field but [note] is evidence rather than prose
@@ -90,7 +90,7 @@ public enum class ConformanceStatus {
  */
 public class ConformanceItem internal constructor(
 
-    /** §17's own numbering, `1`–`10`. The item set is held equal to the parsed one. */
+    /** §17's own numbering, from `1`. The item set is held equal to the parsed one. */
     public val number: Int,
 
     /** What this library did with it. */
@@ -108,7 +108,7 @@ public class ConformanceItem internal constructor(
      * The sections the item cites, as bare `x.y` strings without the `§`.
      *
      * Held equal to the references parsed out of §17's text at test time. This is the anchor
-     * that makes the item set more than a count: two lists of ten numbers agree by arithmetic
+     * that makes the item set more than a count: two lists of numbers agree by arithmetic
      * coincidence, and two lists of section references do not.
      */
     public val specSections: Set<String> = unmodifiable(specSections)
@@ -154,9 +154,9 @@ public class ConformanceItem internal constructor(
 /**
  * What this library did with one of §16.2's still-open items.
  *
- * §16.2: "Implementations MUST surface `OPEN-4` through `OPEN-7` as configuration or as an explicit
- * "unsupported" state, never as a silent default, and MUST document the value used." This library
- * takes the second branch for all four, and has no configuration for any of them, so the enum has
+ * §16.2: "Implementations MUST surface `OPEN-4`, `OPEN-5` and `OPEN-7` as configuration or as an
+ * explicit "unsupported" state, never as a silent default, and MUST document the value used." This
+ * library takes the second branch for all three, and has no configuration for any of them, so the enum has
  * one constant. Picking a value for an open item is a human maintainer's (§16.2's first sentence),
  * and a constant meaning "supported" would be this library picking one.
  */
@@ -174,7 +174,7 @@ public enum class OpenItemStatus {
  */
 public class OpenItem internal constructor(
 
-    /** The item's name as §16.2 prints it, `OPEN-4` to `OPEN-7`. Held equal to the range §16.2's sentence names. */
+    /** The item's name as §16.2 prints it, such as `OPEN-4`. Held equal to the ids §16.2's sentence names. */
     public val id: String,
 
     /** What this library does with it. */
@@ -281,7 +281,7 @@ public object Capabilities {
     )
 
     /**
-     * §17's ten items, in §17's order.
+     * §17's items, in §17's order.
      *
      * The statuses are this library's own claims about itself and are the one thing here a
      * human wrote. Everything that would make a wrong claim cheap — the section references, the
@@ -632,6 +632,7 @@ public object Capabilities {
                 "dev.eryalabs.nenya.seam.OrderId",
                 "dev.eryalabs.nenya.payment.VerifiedPayment",
                 "dev.eryalabs.nenya.tag.TagSet",
+                "dev.eryalabs.nenya.review.ReviewWriter",
             ),
             notPerformed = emptySet(),
             note = "The clause is read as being about order-scoped identifiers, and that " +
@@ -643,14 +644,20 @@ public object Capabilities {
                 "clause closes a channel for are the ones a *public* event has no reason to " +
                 "carry. On that reading: this library writes nothing into a payment layer — it " +
                 "builds no BOLT-11 description and no wallet memo — logs nothing at all, and " +
-                "emits only listings and public bids. Both carry free text — `content`, " +
-                "`summary`, extension tags — that an author could paste a value into, so " +
-                "`ListingWriter` and `BidWriter` refuse an event carrying a BOLT-11 invoice in " +
-                "`content` or in any element of any tag, by §12 item 2's automatic check: a " +
-                "maximal ASCII letter-and-digit run, lowercased when it carries no lowercase " +
-                "letter, that `Bolt11Invoice.parse` accepts. An invoice split across runs or " +
-                "otherwise encoded is not found, and an order id or a preimage is not looked " +
-                "for. §12 item 5's `g` and `location` are " +
+                "emits only listings, public bids and §19's reviews. All three carry free text — " +
+                "`content`, `summary`, extension tags — that an author could paste a value into, " +
+                "so `ListingWriter`, `BidWriter` and `ReviewWriter` refuse an event carrying a " +
+                "BOLT-11 invoice in `content` or in any element of any tag, by §12 item 2's " +
+                "automatic check: a maximal ASCII letter-and-digit run, lowercased when it carries " +
+                "no lowercase letter, that `Bolt11Invoice.parse` accepts. An invoice split across " +
+                "runs or otherwise encoded is not found, and that check looks for no order id and " +
+                "no preimage. `ReviewWriter` also refuses a review whose `content` contains, in " +
+                "any letter case, a value the caller names — §19.4's order id, listing coordinate " +
+                "and listing title — and a caller that names none has none looked for. A review " +
+                "carries only what §12 item 12 permits: the subject's key, the author's key when " +
+                "named, and in a review of a provider the payment hash and preimage of its " +
+                "invoice. §19's statements are not public events: they travel inside a sealed " +
+                "rumor or a review. §12 item 5's `g` and `location` are " +
                 "refused on read and unemittable on write. Every type holding one of §12 item " +
                 "11's values redacts " +
                 "it from its string representation, with a control per type asserting the full " +
@@ -680,6 +687,31 @@ public object Capabilities {
                 "floating-point money — Msat is a Long and no published signature in this " +
                 "library mentions a Double or a Float.",
         ),
+        ConformanceItem(
+            number = 11,
+            status = ConformanceStatus.PARTIAL,
+            specSections = setOf("19"),
+            evidenceClasses = setOf(
+                "dev.eryalabs.nenya.review.ReviewStatements",
+                "dev.eryalabs.nenya.review.ReviewChecks",
+                "dev.eryalabs.nenya.review.ReviewWriter",
+                "dev.eryalabs.nenya.review.ReviewScore",
+                "dev.eryalabs.nenya.review.ReviewRows",
+                "dev.eryalabs.nenya.channel.ReviewStatementMessage",
+                "dev.eryalabs.nenya.wire.SignedEvent",
+            ),
+            notPerformed = setOf(SeamCapability.BIP340_VERIFICATION),
+            note = "Done: §19's statement templates and their strict reader, the type=7 writer and " +
+                "decoder, the rows the provider adds to its acceptance and its bill, the " +
+                "provider's check of a type=7 and the buyer's check of a bill, the review " +
+                "writer, the eight verification steps, the score, and created_at. Every " +
+                "signature is checked against the id this library recomputes, and a review or " +
+                "statement with no verdict is answered NOT_CHECKED and never counted. Not done " +
+                "here: the BIP-340 verdict itself, which is the injected Secp256k1Ops'. With the " +
+                "fail-closed default every review is NOT_CHECKED and the score counts none. " +
+                "Key generation, signing, publishing, keeping orders paid by a simulated payment " +
+                "out of reviews, and the user's warnings are the client's.",
+        ),
     ))
 
     /**
@@ -692,7 +724,7 @@ public object Capabilities {
     public fun item(number: Int): ConformanceItem? = ITEMS.firstOrNull { it.number == number }
 
     /**
-     * §16.2's `OPEN-4` to `OPEN-7`, in §16.2's order, each [OpenItemStatus.UNSUPPORTED].
+     * The open items §16.2 requires surfaced, in §16.2's order, each [OpenItemStatus.UNSUPPORTED].
      *
      * §16.2 requires them surfaced "as configuration or as an explicit "unsupported" state, never as a
      * silent default", and the value used documented. No value is picked for any of them here. The
@@ -701,7 +733,6 @@ public object Capabilities {
      * - `OPEN-4`: `SettlementCheckOneTest#a_bitcoin_or_ecash_receipt_is_parsed_and_yields_no_evidence`;
      * - `OPEN-5`: `ListingCodecTest#a_decoded_listing_reports_s5_3_s_values_its_coordinate_and_its_unknown_tags`,
      *   where the `license` token comes back as the text it was;
-     * - `OPEN-6`: none, because the note states an absence;
      * - `OPEN-7`: `FeeTermCheckTest#a_fee_receipt_whose_signed_term_names_another_recipient_than_the_stored_invoices_seal`.
      */
     public val OPEN_ITEMS: List<OpenItem> = readOnlyListOf(listOf(
@@ -719,12 +750,6 @@ public object Capabilities {
             specSections = setOf("5.3"),
             note = "No `license` vocabulary. The token is carried as free text, read and written as " +
                 "the event has it, and nothing here acts on its value.",
-        ),
-        OpenItem(
-            id = "OPEN-6",
-            status = OpenItemStatus.UNSUPPORTED,
-            specSections = setOf("16.2"),
-            note = "No reputation primitive. Nothing here scores or ranks a counterparty.",
         ),
         OpenItem(
             id = "OPEN-7",

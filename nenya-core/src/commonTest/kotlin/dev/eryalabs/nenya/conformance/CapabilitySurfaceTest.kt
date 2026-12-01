@@ -26,18 +26,18 @@ abstract class PortableCapabilitySurfaceTest {
 
     private companion object {
 
-        /** §17 prints ten items. Asserted as a control on the parser, not consumed as the count. */
-        const val ITEMS_IN_SECTION_17: Int = 10
+        /** §17 prints eleven items. Asserted as a control on the parser, not consumed as the count. */
+        const val ITEMS_IN_SECTION_17: Int = 11
     }
 
     /**
-     * The parser control, run before anything consumes it: §17 must parse to ten items, and a
+     * The parser control, run before anything consumes it: §17 must parse to eleven items, and a
      * parse yielding zero must fail loudly rather than making every set equality below
      * "empty equals empty".
      */
-    @JsName("s17_parses_to_its_ten_numbered_items")
+    @JsName("s17_parses_to_its_eleven_numbered_items")
     @Test
-    fun `§17 parses to its ten numbered items`() {
+    fun `§17 parses to its eleven numbered items`() {
         val parsed = Section17.items
 
         assertTrue(
