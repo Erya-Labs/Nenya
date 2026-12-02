@@ -1740,8 +1740,12 @@ to any anonymous review written with that key, and copies of a withdrawn review 
 A provider can review its buyer from the time it holds a valid `type=7` (§19.2), which the buyer
 sends only after acceptance, in every later state of the order, `cancelled` included. A buyer
 MUST NOT publish a review of its provider before its order has reached `paid` (§11.1); it can from
-then on, including after the order has become `released`, `settled` or `disputed`. A buyer of an
-order whose `price_msat` is `0` receives no provider invoice, and so cannot review its provider.
+then on, including after the order has become `released`, `settled` or `disputed`. A buyer whose
+order became `cancelled` by the provider's status update before its receipt was counted can review
+its provider once it holds a `kind:17` receipt for the provider invoice that verifies (§9.2) and a
+valid bill statement for that invoice: the preimage the review carries is the proof of payment that
+`paid` stands for. A buyer of an order whose `price_msat` is `0` receives no provider invoice, and
+so cannot review its provider.
 
 A review's `created_at` is the start of the current UTC day: the injected clock's reading (§4.6)
 rounded down to a multiple of 86 400. A version that replaces another instead takes the previous

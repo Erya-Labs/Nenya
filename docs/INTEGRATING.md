@@ -588,8 +588,11 @@ An order paid with a test or simulated payment is not a real trade. Do not offer
 
    Calls: `open`, `checkBillStatement`.
 6. **Write the review** (§19.4, §19.8). A buyer can review once its order is `paid`, and in every later
-   state; a free order has no bill, so its buyer cannot review the provider. A provider can review
-   from the time it holds a valid `type=7`, in every later state, `cancelled` included. Build the
+   state. When the provider's cancellation arrived before the buyer's receipt was counted, the
+   buyer can still review once its own receipt for the provider invoice verifies and the bill
+   statement is valid. A free order has no bill, so its buyer cannot review the provider. A
+   provider can review from the time it holds a valid `type=7`, in every later state, `cancelled`
+   included. Build the
    review with `buildReview`: the `statement` from step 3 or 5, the mode token `NAMED` or `ANONYMOUS`,
    the stars, the text and the clock reading. A review of a provider also takes the preimage of the
    paid invoice. A named review also takes the reviewer's own key and its own salt. Pass the order
