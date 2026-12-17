@@ -1650,17 +1650,21 @@ class JsRefusalByValueTest {
         }
         assertTrue("LISTING_CANNOT_SAY" in reasons, "§5.6's refusal under a silent clock: $reasons")
 
-        // A proposal carrying its own `expiration`, so T57's deadline for acceptance has a value to refuse on.
+        // A proposal carrying its own `expiration`, so T57's deadline for acceptance has a value to refuse
+        // on. It is for an offer, which any buyer can order on.
+        val offerTags = ListingFixtures.minimal(NenyaKind.OFFER)
+        offerTags += listOf(listOf("expiration", DEADLINE.toString()))
+        val offered = JsListing(ListingFixtures.decode(offerTags, NenyaKind.OFFER))
         val (proposalRumor, proposalExpiration) = RumorWriterFixtures.cases(64)
             .filter { it.shape == RumorWriterFixtures.Shape.PROPOSAL }
             .firstNotNullOfOrNull { candidate ->
                 val expiration = candidate.terms?.expiration ?: return@firstNotNullOfOrNull null
                 val built = ListingOrderWriter.proposal(
-                    expiring.listing, FakeClock(DEADLINE - 1), candidate.envelope, candidate.order!!,
+                    offered.listing, FakeClock(DEADLINE - 1), candidate.envelope, candidate.order!!,
                     candidate.terms!!, candidate.feeRecipient, candidate.amountSat,
                 )
                 (built as? ListingOrderBuild.Built)?.let { JsRumor(RumorWriterFixtures.attribute(it.event)) to expiration }
-            } ?: fail("one proposal carrying an `expiration` must build against the expiring listing")
+            } ?: fail("one proposal carrying an `expiration` must build against the expiring offer")
         // Before the proposal's own deadline, so each hostile envelope is what the agreement refuses on.
         val beforeEither = JsEnvironment(nowSeconds = clockSaying((proposalExpiration - 1).toString()))
         val providerEnvelope = JsRumorEnvelope(
@@ -1670,7 +1674,7 @@ class JsRefusalByValueTest {
         )
         fun agree(what: String, env: JsEnvironment, with: JsRumorEnvelope = providerEnvelope) = record(
             what,
-            call(::buildAgreementAgainst) { buildAgreementAgainst(expiring, env, with, proposalRumor) },
+            call(::buildAgreementAgainst) { buildAgreementAgainst(offered, env, with, proposalRumor) },
         )
         for (clock in HOSTILE_CLOCKS) agree("agreement against under a hostile clock", JsEnvironment(nowSeconds = clock))
         for (hostile in hostileEnvelopes(providerEnvelope)) agree("agreement against envelope", beforeEither, hostile)

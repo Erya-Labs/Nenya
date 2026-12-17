@@ -4,10 +4,14 @@ import dev.eryalabs.nenya.bid.DeadlineGate
 import dev.eryalabs.nenya.bid.DeadlineRefusal
 import dev.eryalabs.nenya.listing.Listing
 import dev.eryalabs.nenya.listing.ListingFixtures
+import dev.eryalabs.nenya.money.FeeTerm
+import dev.eryalabs.nenya.money.Msat
 import dev.eryalabs.nenya.order.OrderState
+import dev.eryalabs.nenya.order.OrderTerms
 import dev.eryalabs.nenya.seam.FakeClock
 import dev.eryalabs.nenya.seam.NenyaClock
 import dev.eryalabs.nenya.seam.SeamAnswer
+import dev.eryalabs.nenya.tag.NenyaKind
 import dev.eryalabs.nenya.tag.PubkeyRef
 import dev.eryalabs.nenya.wire.WireEvent
 import kotlin.js.JsName
@@ -58,12 +62,24 @@ class ListingAgreementTest {
         }
 
         /**
-         * [case]'s proposal against [listing], built by T51's writer under a clock the listing permits,
-         * and decoded as the provider receives it.
+         * [case]'s envelope, sealed by somebody who may order on [listing]: the request's author on a
+         * request (§7.5), and on an offer the key the case drew.
          */
-        fun proposalAgainst(listing: Listing, case: RumorWriterFixtures.Case): OrderProposal? {
+        fun buyerEnvelope(listing: Listing, case: RumorWriterFixtures.Case): RumorEnvelope =
+            if (listing.kind != NenyaKind.REQUEST) case.envelope
+            else RumorEnvelope(listing.authorPubkey, case.envelope.createdAt, case.envelope.counterparties)
+
+        /**
+         * [case]'s proposal against [listing], built by T51's writer before every deadline, and decoded
+         * as the provider receives it.
+         */
+        fun proposalAgainst(
+            listing: Listing,
+            case: RumorWriterFixtures.Case,
+            envelope: RumorEnvelope = buyerEnvelope(listing, case),
+        ): OrderProposal? {
             val built = ListingOrderWriter.proposal(
-                listing, FakeClock(DEADLINE - 1), case.envelope,
+                listing, FakeClock(ListingFixtures.CREATED_AT), envelope,
                 case.order ?: fail("$case must carry an order id"),
                 case.terms ?: fail("$case must carry terms"),
                 case.feeRecipient, case.amountSat,
@@ -87,22 +103,26 @@ class ListingAgreementTest {
         )
 
         /**
-         * A reading before both deadlines: the proposal's own `expiration` when it carries one —
-         * `RumorWriterFixtures.orderTerms` draws every one before [DEADLINE] — else the listing's.
+         * A reading before every deadline: the proposal's own two, where it carries them, and the
+         * listing's.
          */
-        fun before(proposal: OrderProposal): Long = proposal.terms.expiration?.minus(1) ?: (DEADLINE - 1)
+        fun before(proposal: OrderProposal): Long =
+            listOfNotNull(proposal.terms.expiration, proposal.terms.deliverBy, DEADLINE).min() - 1
 
         /**
-         * §7.5's deadline for acceptance, judged here from [clock] and the decoded terms rather than
-         * through the writer under test: `null` when it does not refuse.
+         * The proposal's own two deadlines, judged here from [clock] and the decoded terms rather than
+         * through the writer under test: `null` when neither refuses.
          */
         fun proposalDeadline(proposal: OrderProposal, clock: NenyaClock): ProposalDeadlineRefusal? {
-            val expiration = proposal.terms.expiration ?: return null
+            val expiration = proposal.terms.expiration
+            val deliverBy = proposal.terms.deliverBy
+            if (expiration == null && deliverBy == null) return null
             return when (val reading = clock.now()) {
                 is SeamAnswer.Unavailable -> ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
                 is SeamAnswer.Provided -> when {
                     reading.value < 0L -> ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
-                    reading.value >= expiration -> ProposalDeadlineRefusal.PROPOSAL_EXPIRED
+                    deliverBy != null && reading.value >= deliverBy -> ProposalDeadlineRefusal.DELIVERY_PASSED
+                    expiration != null && reading.value >= expiration -> ProposalDeadlineRefusal.PROPOSAL_EXPIRED
                     else -> null
                 }
             }
@@ -215,8 +235,8 @@ class ListingAgreementTest {
     @JsName("an_open_ended_listing_agrees_under_FAIL_CLOSED_and_never_reads_the_clock")
     @Test
     fun `an open-ended listing agrees under FAIL_CLOSED and never reads the clock`() {
-        // T57: only a proposal without an `expiration` of its own leaves no deadline to judge.
-        val pairs = pairs(null).filter { it.third.terms.expiration == null }
+        // T57: only a proposal without a deadline of its own leaves none to judge.
+        val pairs = pairs(null).filter { it.third.terms.expiration == null && it.third.terms.deliverBy == null }
         assertTrue(pairs.isNotEmpty(), "no open-ended proposal was built against an open-ended listing")
         for ((listing, case, proposal) in pairs) {
             val what = "$case against kind ${listing.kind}"
@@ -333,7 +353,10 @@ class ListingAgreementTest {
         for (listingExpiration in listOf(null, DEADLINE)) {
             for ((listing, case, proposal) in expiringProposals(listingExpiration)) {
                 val expiration = proposal.terms.expiration!!
-                for (reading in listOf(expiration, expiration + 1, DEADLINE - 1)) {
+                // §7.5 puts `expiration` strictly before `deliver_by`, so the first reading is always this
+                // refusal's; a later one is, until the `deliver_by` has passed too.
+                val late = proposal.terms.deliverBy ?: Long.MAX_VALUE
+                for (reading in listOf(expiration, expiration + 1, DEADLINE - 1).filter { it < late }) {
                     val what = "$case, kind ${listing.kind}, listing expiration $listingExpiration, at $reading"
                     assertEquals(DeadlineGate.Permitted, DeadlineGate.check(listing, null, FakeClock(reading)), what)
                     assertEquals(
@@ -346,6 +369,88 @@ class ListingAgreementTest {
             }
         }
         assertTrue(seen > 0, "no agreement past a proposal's deadline was attempted")
+    }
+
+    @JsName("a_proposal_whose_deliver_by_has_passed_is_refused_as_DELIVERY_PASSED")
+    @Test
+    fun `a proposal whose deliver_by has passed is refused as DELIVERY_PASSED`() {
+        var withoutExpiration = 0
+        val pairs = pairs(null).filter { it.third.terms.deliverBy != null }
+        assertTrue(pairs.isNotEmpty(), "no proposal with a `deliver_by` was built")
+        for ((listing, case, proposal) in pairs) {
+            val deliverBy = proposal.terms.deliverBy!!
+            val what = "$case against kind ${listing.kind}"
+            for (reading in listOf(deliverBy, deliverBy + 1, Long.MAX_VALUE)) {
+                assertEquals(
+                    ListingOrderBuild.ProposalDeadlineRefused(ProposalDeadlineRefusal.DELIVERY_PASSED),
+                    agree(listing, FakeClock(reading), case, proposal),
+                    "$what at $reading",
+                )
+            }
+            if (proposal.terms.expiration != null || direct(case, proposal) !is RumorBuild.Built) continue
+            built(agree(listing, FakeClock(deliverBy - 1), case, proposal), "$what a second before")
+            withoutExpiration++
+        }
+        assertTrue(withoutExpiration > 0, "no proposal without an `expiration` was drawn")
+    }
+
+    @JsName("a_request_is_ordered_on_by_its_author_alone_and_an_offer_by_anybody")
+    @Test
+    fun `a request is ordered on by its author alone, and an offer by anybody`() {
+        // The request expired, so a writer that asked the deadline first would answer LISTING_EXPIRED.
+        val request = listing(NenyaKind.REQUEST, 0L)
+        val offer = listing(NenyaKind.OFFER, null)
+        val live = listing(NenyaKind.REQUEST, null)
+        var refused = 0
+        for (case in PROPOSALS) {
+            if (case.envelope.authorPubkey.lowercase() == request.coordinate.pubkey) continue
+            val stranger = proposalAgainst(live, case, case.envelope) ?: continue
+            val counting = CountingClock(Long.MAX_VALUE)
+            assertEquals(ListingOrderBuild.NotFromRequestAuthor, agree(request, counting, case, stranger), "$case")
+            assertEquals(0, counting.reads, "$case: the buyer is compared before the clock")
+            refused++
+            val buyer = proposalAgainst(offer, case) ?: continue
+            assertNotEquals(offer.coordinate.pubkey, buyer.buyer, "$case: the offer's author is not its buyer")
+            if (direct(case, buyer) is RumorBuild.Built) {
+                built(agree(offer, FakeClock(before(buyer)), case, buyer), "$case on an offer")
+            }
+        }
+        assertTrue(refused > 0, "no stranger's order on a request was attempted")
+    }
+
+    @JsName("a_price_that_is_not_the_offer_s_is_named_as_not_checked_and_refused_by_nothing")
+    @Test
+    fun `a price that is not the offer's is named as not checked, and refused by nothing`() {
+        val case = PROPOSALS.first { it.terms?.deliverBy == null && it.feeRecipient == null }
+        val price = listing(NenyaKind.OFFER, null).price
+        val open = setOf(AgreementCheck.PRICE)
+        val expected = listOf(
+            Triple(NenyaKind.OFFER, price, emptySet()),
+            Triple(NenyaKind.OFFER, Msat.ofMsat(0L), open),
+            Triple(NenyaKind.OFFER, Msat.ofMsat(1_000L), open),
+            Triple(NenyaKind.OFFER, Msat.ofMsat(price.millisatoshis - 1L), open),
+            Triple(NenyaKind.OFFER, Msat.ofMsat(price.millisatoshis + 1L), open),
+            // A request's price is the buyer's budget, so an order at exactly that price says nothing
+            // about the provider's bid.
+            Triple(NenyaKind.REQUEST, listing(NenyaKind.REQUEST, null).price, open),
+        )
+        for ((kind, proposed, notChecked) in expected) {
+            val listing = listing(kind, null)
+            val what = "kind $kind at ${proposed.millisatoshis} msat"
+            val proposal = OrderProposal.decode(
+                RumorWriterFixtures.bound(
+                    built(
+                        ListingOrderWriter.proposal(
+                            listing, FakeClock(ListingFixtures.CREATED_AT), buyerEnvelope(listing, case), case.order!!,
+                            OrderTerms.of(proposed, FeeTerm.Absent),
+                        ),
+                        what,
+                    ).event,
+                ),
+            )
+            val answer = built(agree(listing, FakeClock(ListingFixtures.CREATED_AT), case, proposal), what)
+            assertEquals(notChecked, answer.checksNotPerformedHere, what)
+        }
     }
 
     @JsName("an_expiring_proposal_under_a_silent_or_negative_clock_refuses_as_PROPOSAL_CANNOT_SAY")
@@ -390,8 +495,9 @@ class ListingAgreementTest {
         var both = 0
         for (listingExpiration in EXPIRATIONS) {
             for ((listing, case, proposal) in pairs(listingExpiration)) {
-                val deadlines = listOfNotNull(listingExpiration, proposal.terms.expiration).size
-                if (deadlines == 2) both++
+                val own = listOfNotNull(proposal.terms.expiration, proposal.terms.deliverBy).size
+                val deadlines = listOfNotNull(listingExpiration).size + own
+                if (listingExpiration != null && own > 0) both++
                 for (reading in listOf(0L, before(proposal), DEADLINE - 1, DEADLINE, Long.MAX_VALUE)) {
                     val counting = CountingClock(reading)
                     agree(listing, counting, case, proposal)

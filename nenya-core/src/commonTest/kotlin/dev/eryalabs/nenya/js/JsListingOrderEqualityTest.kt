@@ -32,8 +32,12 @@ class JsListingOrderEqualityTest {
 
         val EXPIRATIONS: List<Long?> = listOf(null, DEADLINE)
 
-        /** Readings either side of the deadline, `null` being the page that supplied no clock. */
-        val READINGS: List<Long?> = listOf(null, -1L, DEADLINE - 1, DEADLINE, DEADLINE + 1)
+        /**
+         * Readings either side of the deadline, `null` being the page that supplied no clock.
+         * `CREATED_AT` is before every `deliver_by` a case carries, and the last is past every one.
+         */
+        val READINGS: List<Long?> =
+            listOf(null, -1L, ListingFixtures.CREATED_AT, DEADLINE - 1, DEADLINE, DEADLINE + 1, Long.MAX_VALUE)
 
         fun listing(kind: Int, expiration: Long?): Listing {
             val tags = ListingFixtures.minimal(kind)
@@ -63,6 +67,7 @@ class JsListingOrderEqualityTest {
     fun `buildProposalAgainst answers what ListingOrderWriter proposal answers`() {
         var built = 0
         var deadline = 0
+        var late = 0
         for (kind in ListingFixtures.KINDS) {
             for (expiration in EXPIRATIONS) {
                 val listing = listing(kind, expiration)
@@ -88,8 +93,16 @@ class JsListingOrderEqualityTest {
                                 fail("$what: `proposal` reads its item off the listing and has no other to name")
                             ListingOrderBuild.WrongParties ->
                                 fail("$what: `proposal` is handed no bid, so it cannot say who the parties are")
-                            is ListingOrderBuild.ProposalDeadlineRefused ->
-                                fail("$what: `proposal` writes a deadline for acceptance and answers none")
+                            ListingOrderBuild.NotFromRequestAuthor ->
+                                fail("$what: `proposal` writes the user's own order and compares no buyer")
+                            is ListingOrderBuild.ProposalDeadlineRefused -> {
+                                assertFalse(answer.ok, what)
+                                assertNull(answer.event, "$what: a late delivery carries no event")
+                                assertEquals(expected.reason.name, answer.reason, what)
+                                assertEquals("ProposalDeadlineRefusal", answer.reasonVocabulary, what)
+                                assertNotNull(answer.detail, what)
+                                late++
+                            }
                             is ListingOrderBuild.Refused -> JsBoundaryFixtures.assertSameAnswer(
                                 answer,
                                 JsBoundaryFixtures.answerOf(expected.refusal),
@@ -111,7 +124,10 @@ class JsListingOrderEqualityTest {
                 }
             }
         }
-        assertTrue(built > 0 && deadline > 0, "$built build(s) and $deadline deadline refusal(s): both must be drawn")
+        assertTrue(
+            built > 0 && deadline > 0 && late > 0,
+            "$built build(s), $deadline deadline refusal(s) and $late for the delivery: all must be drawn",
+        )
     }
 
     @JsName("an_expired_listing_crosses_as_LISTING_EXPIRED_and_a_silent_page_as_LISTING_CANNOT_SAY")
@@ -142,7 +158,7 @@ class JsListingOrderEqualityTest {
         for (kind in ListingFixtures.KINDS) {
             val listing = listing(kind, null)
             for (case in PROPOSALS) {
-                val event = crossed(listing, null, case).event ?: continue
+                val event = crossed(listing, ListingFixtures.CREATED_AT, case).event ?: continue
                 val items = event.tags.filter { it[0] == "item" }
                 assertEquals(1, items.size, "$case: exactly one item")
                 assertEquals(listing.coordinate.toTagValue(), items.single()[1], "$case against kind $kind")

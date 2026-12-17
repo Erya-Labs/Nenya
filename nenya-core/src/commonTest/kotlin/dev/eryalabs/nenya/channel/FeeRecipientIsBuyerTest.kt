@@ -19,6 +19,7 @@ import dev.eryalabs.nenya.listing.ListingFixtures
 import dev.eryalabs.nenya.money.FeeTerm
 import dev.eryalabs.nenya.money.Msat
 import dev.eryalabs.nenya.order.OrderFixtures
+import dev.eryalabs.nenya.seam.FakeClock
 import dev.eryalabs.nenya.seam.NenyaClock
 import dev.eryalabs.nenya.seam.OrderId
 import dev.eryalabs.nenya.settlement.SettlementFixtures
@@ -202,7 +203,7 @@ class FeeRecipientIsBuyerTest {
         val case = PROPOSALS.first { it.feeRecipient != null }
         val answer = ListingOrderWriter.proposal(
             listing,
-            NenyaClock.FAIL_CLOSED,
+            FakeClock(RumorWriterFixtures.CREATED_AT),
             case.envelope,
             case.order ?: fail("$case must carry an order id"),
             case.terms ?: fail("$case must carry terms"),

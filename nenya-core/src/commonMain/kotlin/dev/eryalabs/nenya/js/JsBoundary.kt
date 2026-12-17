@@ -301,6 +301,14 @@ public class JsBuildResult internal constructor(
 
     /** Why, in words. Never echoes an input (§12 item 11, STOP RULE 14). */
     public val detail: String?,
+
+    /**
+     * What [buildAgreementAgainst] built without checking, as `AgreementCheck` names: `PRICE` when the
+     * proposal's price is not the offer's own, or the listing is a request. The page compares the price
+     * with the one its user asks for before it seals the answer. `null` from every other builder, and
+     * when not [ok].
+     */
+    public val checksNotPerformedHere: Array<String>? = null,
 ) {
 
     override fun toString(): String =
@@ -308,8 +316,8 @@ public class JsBuildResult internal constructor(
 }
 
 /** A `built` [JsBuildResult] over the unsigned event a builder produced. */
-internal fun jsBuilt(event: WireEvent): JsBuildResult =
-    JsBuildResult("built", true, JsWireEvent(event), null, null, null, null, null)
+internal fun jsBuilt(event: WireEvent, checksNotPerformedHere: Array<String>? = null): JsBuildResult =
+    JsBuildResult("built", true, JsWireEvent(event), null, null, null, null, null, checksNotPerformedHere)
 
 /** A `refused` [JsBuildResult]. */
 internal fun jsRefused(

@@ -14,11 +14,13 @@ import dev.eryalabs.nenya.listing.ListingFixtures
 import dev.eryalabs.nenya.order.OrderState
 import dev.eryalabs.nenya.seam.FakeClock
 import dev.eryalabs.nenya.seam.NenyaClock
+import dev.eryalabs.nenya.tag.NenyaKind
 import dev.eryalabs.nenya.tag.PubkeyRef
 import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -61,10 +63,15 @@ class JsListingAgreementEqualityTest {
         fun environment(reading: Long?): JsEnvironment =
             if (reading == null) JsEnvironment() else JsEnvironment(nowSeconds = { reading.toString() })
 
-        /** [case]'s proposal built by T51's writer against [listing], as the rumor `open` would hand back. */
-        fun proposalRumor(listing: Listing, case: RumorWriterFixtures.Case): JsRumor? {
+        /**
+         * [case]'s proposal built by T51's writer against [listing], as the rumor `open` would hand back:
+         * on a request, its author's, unless [byAnybody] leaves the case's own key on it (§7.5).
+         */
+        fun proposalRumor(listing: Listing, case: RumorWriterFixtures.Case, byAnybody: Boolean = false): JsRumor? {
+            val envelope = if (byAnybody || listing.kind != NenyaKind.REQUEST) case.envelope
+            else RumorEnvelope(listing.authorPubkey, case.envelope.createdAt, case.envelope.counterparties)
             val built = ListingOrderWriter.proposal(
-                listing, FakeClock(DEADLINE - 1), case.envelope, case.order!!, case.terms!!,
+                listing, FakeClock(ListingFixtures.CREATED_AT), envelope, case.order!!, case.terms!!,
                 case.feeRecipient, case.amountSat,
             )
             return (built as? ListingOrderBuild.Built)?.let { JsRumor(RumorWriterFixtures.attribute(it.event)) }
@@ -116,6 +123,11 @@ class JsListingAgreementEqualityTest {
                                         JsBoundaryFixtures.Answer(true, expected.event, null, null, null, null, null),
                                         what,
                                     )
+                                    assertEquals(
+                                        expected.checksNotPerformedHere!!.map { it.name },
+                                        answer.checksNotPerformedHere?.toList(),
+                                        what,
+                                    )
                                     built++
                                 }
                                 is ListingOrderBuild.Refused -> JsBoundaryFixtures.assertSameAnswer(
@@ -152,6 +164,8 @@ class JsListingAgreementEqualityTest {
                                     assertNotNull(answer.detail, what)
                                     elsewhere++
                                 }
+                                ListingOrderBuild.NotFromRequestAuthor ->
+                                    fail("$what: every proposal here on a request is its author's")
                                 ListingOrderBuild.WrongParties ->
                                     fail("$what: `agreement` is handed no bid, so it cannot say who the parties are")
                             }
@@ -191,6 +205,45 @@ class JsListingAgreementEqualityTest {
 
         // Before the proposal's own `expiration` too, which `RumorWriterFixtures` draws after `CREATED_AT`.
         assertTrue(crossed(expiring, ListingFixtures.CREATED_AT, case, rumor).ok, "a live listing agrees")
+    }
+
+    @JsName("a_stranger_s_order_on_a_request_crosses_as_NOT_FROM_REQUEST_AUTHOR")
+    @Test
+    fun `a stranger's order on a request crosses as NOT_FROM_REQUEST_AUTHOR`() {
+        val request = listing(NenyaKind.REQUEST, null)
+        val (case, rumor) = PROPOSALS.firstNotNullOf { case ->
+            proposalRumor(request, case, byAnybody = true)?.let { case to it }
+        }
+        assertNotEquals(request.authorPubkey, buyerOf(rumor), "the control is a stranger's")
+
+        val answer = crossed(request, ListingFixtures.CREATED_AT, case, rumor)
+        assertFalse(answer.ok)
+        assertNull(answer.event)
+        assertEquals("NOT_FROM_REQUEST_AUTHOR", answer.reason)
+        assertEquals("ListingOrderBuild", answer.reasonVocabulary)
+        assertEquals("item", answer.tag)
+        assertNotNull(answer.detail)
+        assertNull(answer.checksNotPerformedHere, "a refusal says nothing about what it did not check")
+    }
+
+    @JsName("an_order_at_another_price_than_the_offer_s_is_built_and_names_PRICE")
+    @Test
+    fun `an order at another price than the offer's is built and names PRICE`() {
+        val offer = listing(NenyaKind.OFFER, null)
+        val case = PROPOSALS.first()
+        for ((priceMsat, notChecked) in listOf(
+            JsListing(offer).priceMsat to emptyList(), "0" to listOf("PRICE"), "1000" to listOf("PRICE"),
+        )) {
+            val proposal = buildProposalAgainst(
+                JsListing(offer), environment(DEADLINE), JsBoundaryFixtures.crossed(case.envelope),
+                case.order!!.toHex(), JsOrderTerms(priceMsat),
+            )
+            assertNull(proposal.checksNotPerformedHere, "a proposal compares nothing")
+            val rumor = JsRumor(RumorWriterFixtures.attribute(proposal.event!!.event))
+            val answer = crossed(offer, DEADLINE, case, rumor)
+            assertTrue(answer.ok, "$priceMsat msat: ${answer.reason}")
+            assertEquals(notChecked, answer.checksNotPerformedHere?.toList(), "$priceMsat msat")
+        }
     }
 
     @JsName("a_live_listing_past_the_proposal_s_expiration_crosses_as_PROPOSAL_EXPIRED")

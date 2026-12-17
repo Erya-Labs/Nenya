@@ -187,6 +187,8 @@ class JsProposalForBidEqualityTest {
                 assertNotNull(answer.detail, what)
                 "WRONG_PARTIES"
             }
+            ListingOrderBuild.NotFromRequestAuthor ->
+                fail("$what: `proposalForBid` answers WRONG_PARTIES for a buyer who is not the request's author")
             ListingOrderBuild.ForAnotherListing ->
                 fail("$what: `proposalForBid` reads its item off the listing and has no other to name")
             // T62: the `deliver_by` and `expiration` the proposal would carry, judged against the clock.

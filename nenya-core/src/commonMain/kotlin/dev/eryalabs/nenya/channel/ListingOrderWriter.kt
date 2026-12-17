@@ -3,6 +3,7 @@ package dev.eryalabs.nenya.channel
 import dev.eryalabs.nenya.bid.Bid
 import dev.eryalabs.nenya.bid.DeadlineGate
 import dev.eryalabs.nenya.bid.DeadlineRefusal
+import dev.eryalabs.nenya.collections.readOnlySetOf
 import dev.eryalabs.nenya.listing.Listing
 import dev.eryalabs.nenya.order.OrderState
 import dev.eryalabs.nenya.order.OrderTerms
@@ -20,9 +21,10 @@ import dev.eryalabs.nenya.wire.WireEvent
  *
  * [ForAnotherListing] is reachable only from [ListingOrderWriter.agreement]: `proposal` and
  * `proposalForBid` read their `item` off the listing they are handed, so they have no second
- * coordinate to disagree with. [ProposalDeadlineRefused] is never `proposal`'s, which judges only the
- * listing; `proposalForBid` answers it for the `deliver_by` and `expiration` it would write, and
- * `agreement` for the proposal's own `expiration`. [WrongParties] is reachable only from
+ * coordinate to disagree with. So is [NotFromRequestAuthor], the one about who sent the proposal.
+ * [ProposalDeadlineRefused] is about the deadlines the order itself carries: `proposal` answers it for
+ * the `deliver_by` it would write, `proposalForBid` for the `deliver_by` and `expiration` it would
+ * write, and `agreement` for the proposal's own two. [WrongParties] is reachable only from
  * [ListingOrderWriter.proposalForBid], the one writer handed a bid, and so the one that can say who
  * the buyer and the provider are.
  *
@@ -41,10 +43,10 @@ public sealed interface ListingOrderBuild {
      * `item` set to the listing's own coordinate, or, from [ListingOrderWriter.agreement], what
      * `RumorWriter.statusUpdate` builds with `status=accepted` and the proposal's own terms.
      *
-     * It claims that **§5.6's deadline did not refuse** — and, from `agreement`, that §7.5's deadline
-     * for acceptance did not either; from `proposalForBid`, that neither the bid's §4.6 deadline, its
-     * `deliver_by` nor the `expiration` written had been reached at the one reading taken — and
-     * nothing more. It is not "this listing is
+     * It claims that **§5.6's deadline did not refuse**, nor the order's own `deliver_by` — and, from
+     * `agreement`, that §7.5's deadline for acceptance did not either; from `proposalForBid`, that
+     * neither the bid's §4.6 deadline nor the `expiration` written had been reached at the one reading
+     * taken — and nothing more but what [checksNotPerformedHere] leaves out. It is not "this listing is
      * open for business": a listing carrying `["status", "sold"]`, or parked as `kind:30403`, and no
      * `expiration` builds here, because that is §5.1's and `Listing.status`'s question rather than
      * §5.6's deadline — the same limit `DeadlineGate.Permitted` records. And it advances nothing:
@@ -55,6 +57,12 @@ public sealed interface ListingOrderBuild {
 
         /** §4.1's five id-bearing fields, in `RumorWriter.PROPOSAL_TAG_ORDER`. */
         public val event: WireEvent,
+
+        /**
+         * What [ListingOrderWriter.agreement] leaves to the caller before it seals [event]. `null` from
+         * `proposal` and `proposalForBid`, which write the user's own terms and have nothing to compare.
+         */
+        public val checksNotPerformedHere: Set<AgreementCheck>? = null,
     ) : ListingOrderBuild {
 
         /** Names the kind and a tag count. §12 item 11 keeps the order id out of a diagnostic. */
@@ -74,6 +82,20 @@ public sealed interface ListingOrderBuild {
     public object ForAnotherListing : ListingOrderBuild {
 
         override fun toString(): String = "ListingOrderBuild.ForAnotherListing"
+    }
+
+    /**
+     * The listing is a request (`kind:30404`) and the proposal was sealed by a key other than the
+     * request's author. Nothing was built and the clock was never read.
+     *
+     * §7.5: a request is its author's wish to buy, so only its author orders on it. Anybody else who
+     * does would hand a bidder an order the request's author never placed. An offer is open to every
+     * buyer, so its proposals are never refused here. Carries no value, because §12 item 11 keeps a
+     * counterparty pubkey out of a diagnostic.
+     */
+    public object NotFromRequestAuthor : ListingOrderBuild {
+
+        override fun toString(): String = "ListingOrderBuild.NotFromRequestAuthor"
     }
 
     /**
@@ -119,15 +141,14 @@ public sealed interface ListingOrderBuild {
     }
 
     /**
-     * §7.5: the proposal's own `expiration`, "the deadline for acceptance", refused, so no agreement
-     * was built at all.
+     * §7.5: one of the two deadlines the order itself carries refused — its `deliver_by`, or its
+     * `expiration`, "the deadline for acceptance" — so nothing was built at all.
      *
      * From [ListingOrderWriter.agreement], only after the listing's deadline permitted: a proposal is
      * its buyer's deadline, a listing its author's, and §11.2 moves an order `proposed → expired` on
-     * the first of them. From [ListingOrderWriter.proposalForBid], only after the listing's and the
-     * bid's deadlines permitted, and about the proposal that would be built: its `deliver_by` — the
-     * bid's own, §6's deadline — has passed, or its `expiration` ([ListingOrderWriter.proposalForBid]'s
-     * `acceptBy`) has, or the clock could not say. Separate from [DeadlineRefused] because it is about
+     * the first of them. From [ListingOrderWriter.proposal] and [ListingOrderWriter.proposalForBid],
+     * only after the listing's deadline, and the bid's, permitted, and about the proposal that would be
+     * built. Separate from [DeadlineRefused] because it is about
      * a different message — no change to the listing would build it.
      */
     public class ProposalDeadlineRefused internal constructor(
@@ -156,8 +177,24 @@ public sealed interface ListingOrderBuild {
 }
 
 /**
- * Why [ListingOrderWriter.agreement] refused on the proposal's own `expiration` (§7.5), or
- * [ListingOrderWriter.proposalForBid] on the `deliver_by` or `expiration` the proposal would carry.
+ * What [ListingOrderWriter.agreement] built without checking, for the caller to check before it seals
+ * the answer. A statement about this library, not about the order.
+ */
+public enum class AgreementCheck {
+
+    /**
+     * §7.6: whether the proposal's price is the one the provider asks for. Named when the price is not
+     * the listing's, and always on a request, whose price is the buyer's budget while the provider's
+     * own is in the bid it made: the library holds neither that bid nor a counter-offer the provider
+     * took, so it refuses no price. Not named when the price is the offer's own.
+     */
+    PRICE,
+}
+
+/**
+ * Why a deadline the order itself carries refused (§7.5): the proposal's own in
+ * [ListingOrderWriter.agreement], and those it would carry in [ListingOrderWriter.proposal] and
+ * [ListingOrderWriter.proposalForBid].
  *
  * `PROPOSAL_EXPIRED` and `DELIVERY_PASSED` are deadlines this library evaluated and found passed, and
  * `PROPOSAL_CANNOT_SAY` is one it could not evaluate (§17) — the reason `DeadlineRefusal` has an
@@ -168,16 +205,13 @@ public enum class ProposalDeadlineRefusal {
     /** The injected clock has reached the proposal's `expiration`, on `OrderMachine`'s `>=` boundary. */
     PROPOSAL_EXPIRED,
 
-    /**
-     * The proposal carries an `expiration`, or from `proposalForBid` a `deliver_by`, and the injected
-     * clock was silent or negative.
-     */
+    /** The proposal carries one of the two deadlines, and the injected clock was silent or negative. */
     PROPOSAL_CANNOT_SAY,
 
     /**
-     * From `proposalForBid` only: the injected clock has reached the bid's `deliver_by`, which §6 makes
-     * a deadline "evaluated against the injected clock" and §7.5 carries into the proposal — on the
-     * `>=` boundary on which `OrderMachine` reads `deliver_by` as passed.
+     * The injected clock has reached the order's `deliver_by`, on the `>=` boundary on which
+     * `OrderMachine` reads it as passed. Asked before `expiration`, which §7.5 puts strictly earlier:
+     * an order that nobody can deliver in time any more is worth telling apart.
      */
     DELIVERY_PASSED,
 }
@@ -198,7 +232,10 @@ public enum class ProposalDeadlineRefusal {
  *    [ListingOrderBuild.DeadlineRefused] and builds nothing. A listing with no `expiration` never
  *    consults the clock, so it builds under `NenyaClock.FAIL_CLOSED`; one carrying an `expiration`
  *    under a silent or negative clock refuses as `LISTING_CANNOT_SAY`, never builds.
- * 2. `RumorWriter.proposal` with `item = ItemRef(listing.coordinate)`, every other argument passed
+ * 2. The order's own `deliver_by`, where it carries one, against that same reading: passed answers
+ *    [ListingOrderBuild.ProposalDeadlineRefused] with `DELIVERY_PASSED`, and a silent or negative clock
+ *    with `PROPOSAL_CANNOT_SAY`. The listing's `deliver_by` is advisory (§5.3) and is not read.
+ * 3. `RumorWriter.proposal` with `item = ItemRef(listing.coordinate)`, every other argument passed
  *    through. Its `Built` is [ListingOrderBuild.Built] over the same event and its `Refused` is
  *    [ListingOrderBuild.Refused] carrying the same refusal.
  *
@@ -207,9 +244,9 @@ public enum class ProposalDeadlineRefusal {
  *
  * [agreement] is the provider's side of the same MUST, and only its acceptance arm: §7.6's
  * acceptance is what moves an order `proposed → accepted` (§11.2), so it too is refused once the
- * listing has expired, and once the proposal's own `expiration` — §7.5's deadline for acceptance —
- * has. The other arms of "advance" would need the order machine to hold the listing, and nothing
- * here claims them.
+ * listing has expired, and once the proposal's own `deliver_by` or `expiration` — §7.5's deadline for
+ * acceptance — has. The other arms of "advance" would need the order machine to hold the listing, and
+ * nothing here claims them.
  *
  * [proposalForBid] is [proposal] for the buyer who chose a public bid (§6 → §7.5): the price, `fee`,
  * fee recipient and `deliver_by` are copied off the decoded bid rather than typed a second time, so
@@ -221,7 +258,8 @@ public enum class ProposalDeadlineRefusal {
 public object ListingOrderWriter {
 
     /**
-     * §7.5's `kind:16` `type=1` order proposal against [listing], refused when §5.6's deadline does.
+     * §7.5's `kind:16` `type=1` order proposal against [listing], refused when §5.6's deadline does or
+     * when the order's own `deliver_by` has passed.
      *
      * @param listing the listing the order derives from; its §4.2 coordinate becomes §7.5's `item`.
      * @param clock §3's clock seam, read at most once.
@@ -240,10 +278,12 @@ public object ListingOrderWriter {
         feeRecipient: String? = null,
         amountSat: Long? = null,
     ): ListingOrderBuild {
-        when (val gate = DeadlineGate.check(listing, null, clock)) {
+        val once = OneReading(clock)
+        when (val gate = DeadlineGate.check(listing, null, once)) {
             DeadlineGate.Permitted -> Unit
             is DeadlineGate.Refused -> return ListingOrderBuild.DeadlineRefused(gate.reason)
         }
+        deadlineRefusal(once, terms.deliverBy, null)?.let { return ListingOrderBuild.ProposalDeadlineRefused(it) }
         return when (
             val built = RumorWriter.proposal(envelope, order, ItemRef(listing.coordinate), terms, feeRecipient, amountSat)
         ) {
@@ -359,17 +399,7 @@ public object ListingOrderWriter {
                 ),
             )
         }
-        if (deliverBy != null || acceptBy != null) {
-            val refusal = when (val reading = once.now()) {
-                is SeamAnswer.Unavailable -> ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
-                is SeamAnswer.Provided ->
-                    if (reading.value < 0L) ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
-                    else if (deliverBy != null && reading.value >= deliverBy) ProposalDeadlineRefusal.DELIVERY_PASSED
-                    else if (acceptBy != null && reading.value >= acceptBy) ProposalDeadlineRefusal.PROPOSAL_EXPIRED
-                    else null
-            }
-            if (refusal != null) return ListingOrderBuild.ProposalDeadlineRefused(refusal)
-        }
+        deadlineRefusal(once, deliverBy, acceptBy)?.let { return ListingOrderBuild.ProposalDeadlineRefused(it) }
         val terms = OrderTerms(bid.fee.splitOn(bid.price), acceptBy, deliverBy)
         return when (
             val built = RumorWriter.proposal(envelope, order, ItemRef(listing.coordinate), terms, bid.feeRecipient)
@@ -381,8 +411,8 @@ public object ListingOrderWriter {
 
     /**
      * §7.6's acceptance of [proposal] — a `kind:16` `type=3` carrying `status=accepted` — refused when
-     * the proposal names another listing, when §5.6's deadline refuses, or when §7.5's deadline for
-     * acceptance does.
+     * the proposal names another listing, when somebody other than its author orders on a request, when
+     * §5.6's deadline refuses, or when one of the proposal's own two does.
      *
      * Not named `accept…`: `OrderProposal.accepts` is §7.6's one answer to "were these terms
      * accepted", and `ChannelStructureTest` pins that name to it alone. This writes the message that
@@ -392,21 +422,29 @@ public object ListingOrderWriter {
      *
      * 1. [proposal]'s `item` against [listing]'s coordinate. A different listing answers
      *    [ListingOrderBuild.ForAnotherListing], builds nothing and never reads the clock.
-     * 2. `DeadlineGate.check(listing, null, clock)`, exactly as [proposal] makes it: anything but
+     * 2. On a request, [proposal]'s buyer against the request's author. Another key answers
+     *    [ListingOrderBuild.NotFromRequestAuthor], builds nothing and never reads the clock.
+     * 3. `DeadlineGate.check(listing, null, clock)`, exactly as [proposal] makes it: anything but
      *    `Permitted` answers [ListingOrderBuild.DeadlineRefused] and builds nothing.
-     * 3. §7.5's deadline for acceptance: where [proposal]'s terms carry an `expiration`, a silent or
-     *    negative clock answers [ListingOrderBuild.ProposalDeadlineRefused] with `PROPOSAL_CANNOT_SAY`,
-     *    and a reading at or past it with `PROPOSAL_EXPIRED` — the `>=` boundary on which
-     *    `OrderMachine` expires the order and refuses its acceptance — and builds nothing. Terms with
-     *    no `expiration` add no clock read.
-     * 4. `RumorWriter.statusUpdate` with `OrderState.ACCEPTED` and the proposal's own `order`, `item`,
+     * 4. The proposal's own two deadlines, where its terms carry one: a silent or negative clock answers
+     *    [ListingOrderBuild.ProposalDeadlineRefused] with `PROPOSAL_CANNOT_SAY`; a reading at or past
+     *    the `deliver_by` with `DELIVERY_PASSED`; then one at or past the `expiration`, §7.5's deadline
+     *    for acceptance, with `PROPOSAL_EXPIRED` — the `>=` boundary on which `OrderMachine` expires the
+     *    order and refuses its acceptance — and builds nothing. Terms with neither add no clock read.
+     * 5. `RumorWriter.statusUpdate` with `OrderState.ACCEPTED` and the proposal's own `order`, `item`,
      *    `terms` and `feeRecipient`. None of the four is a parameter here, so §7.6's repeated terms
      *    come off the decoded proposal rather than being typed a second time.
      *
-     * Steps 2 and 3 judge one reading: the clock is read at most once, so the two deadlines are never
+     * Steps 3 and 4 judge one reading: the clock is read at most once, so the three deadlines are never
      * answered for two different instants.
      *
      * ### What it does not claim
+     *
+     * That the price is right. The price comes from the buyer, and
+     * [ListingOrderBuild.Built.checksNotPerformedHere] names [AgreementCheck.PRICE] when it is not the
+     * offer's own: the caller compares it with the price its user asks for before it seals the answer.
+     * Nor that the order id is new: §7.4 gives it to the first proposal that used it, and which orders
+     * the user already has is the caller's to know.
      *
      * The terms are repeated **as this library spells them**. A proposal this library built — through
      * [proposal] or `RumorWriter.proposal` — carries exactly that spelling, so `OrderProposal.accepts`
@@ -421,7 +459,7 @@ public object ListingOrderWriter {
      * nothing: nothing in `dev.eryalabs.nenya.order` calls it.
      *
      * @param listing the listing [proposal] was made against.
-     * @param clock §3's clock seam, read at most once and only after the `item` comparison.
+     * @param clock §3's clock seam, read at most once and only after the first two comparisons.
      * @param envelope §7.4's envelope: the provider's key, its `created_at`, and the buyer as `p`.
      * @param proposal the §7.5 proposal being agreed to, as `OrderProposal.decode` answered it.
      */
@@ -432,22 +470,16 @@ public object ListingOrderWriter {
         proposal: OrderProposal,
     ): ListingOrderBuild {
         if (proposal.item.coordinate != listing.coordinate) return ListingOrderBuild.ForAnotherListing
+        val onRequest = listing.coordinate.kind == NenyaKind.REQUEST
+        if (onRequest && proposal.buyer != listing.coordinate.pubkey) return ListingOrderBuild.NotFromRequestAuthor
         val once = OneReading(clock)
         when (val gate = DeadlineGate.check(listing, null, once)) {
             DeadlineGate.Permitted -> Unit
             is DeadlineGate.Refused -> return ListingOrderBuild.DeadlineRefused(gate.reason)
         }
-        val deadline = proposal.terms.expiration
-        if (deadline != null) {
-            val refusal = when (val reading = once.now()) {
-                is SeamAnswer.Unavailable -> ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
-                is SeamAnswer.Provided ->
-                    if (reading.value < 0L) ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
-                    else if (reading.value >= deadline) ProposalDeadlineRefusal.PROPOSAL_EXPIRED
-                    else null
-            }
-            if (refusal != null) return ListingOrderBuild.ProposalDeadlineRefused(refusal)
-        }
+        deadlineRefusal(once, proposal.terms.deliverBy, proposal.terms.expiration)
+            ?.let { return ListingOrderBuild.ProposalDeadlineRefused(it) }
+        val priceChecked = !onRequest && proposal.terms.split.price == listing.price
         return when (
             val built = RumorWriter.statusUpdate(
                 envelope,
@@ -458,16 +490,32 @@ public object ListingOrderWriter {
                 proposal.feeRecipient,
             )
         ) {
-            is RumorBuild.Built -> ListingOrderBuild.Built(built.event)
+            is RumorBuild.Built -> ListingOrderBuild.Built(
+                built.event,
+                readOnlySetOf(if (priceChecked) emptySet() else setOf(AgreementCheck.PRICE)),
+            )
             is RumorBuild.Refused -> ListingOrderBuild.Refused(built)
         }
     }
 }
 
 /**
- * [clock], read on first use and never again, so every deadline `agreement` or `proposalForBid` judges
- * is judged at one instant.
+ * Why the order's own two deadlines refuse at [clock]'s reading, [deliverBy] asked first, or `null` when
+ * neither does. Without either, the clock is not read.
  */
+private fun deadlineRefusal(clock: NenyaClock, deliverBy: Long?, acceptBy: Long?): ProposalDeadlineRefusal? {
+    if (deliverBy == null && acceptBy == null) return null
+    return when (val reading = clock.now()) {
+        is SeamAnswer.Unavailable -> ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
+        is SeamAnswer.Provided ->
+            if (reading.value < 0L) ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
+            else if (deliverBy != null && reading.value >= deliverBy) ProposalDeadlineRefusal.DELIVERY_PASSED
+            else if (acceptBy != null && reading.value >= acceptBy) ProposalDeadlineRefusal.PROPOSAL_EXPIRED
+            else null
+    }
+}
+
+/** [clock], read on first use and never again, so every deadline one call judges is judged at one instant. */
 private class OneReading(private val clock: NenyaClock) : NenyaClock {
 
     private var reading: SeamAnswer<Long>? = null

@@ -190,9 +190,10 @@ public fun buildProposal(
 /**
  * §7.5's proposal against [listing], through `ListingOrderWriter.proposal`: refused with
  * `reasonVocabulary` `"DeadlineRefusal"` — `LISTING_EXPIRED` or `LISTING_CANNOT_SAY` — when §5.6's
- * deadline refuses against [environment]'s clock, and otherwise exactly what [buildProposal] answers
- * with `itemCoordinate` set to the listing's own. A page that supplied no clock builds only against a
- * listing carrying no `expiration`.
+ * deadline refuses against [environment]'s clock, then with `"ProposalDeadlineRefusal"` —
+ * `DELIVERY_PASSED` or `PROPOSAL_CANNOT_SAY` — when the `deliver_by` in [terms] does, and otherwise
+ * exactly what [buildProposal] answers with `itemCoordinate` set to the listing's own. A page that
+ * supplied no clock builds only against a listing carrying no `expiration`, without a `deliver_by`.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -259,12 +260,17 @@ public fun buildProposalForBid(
  * §7.6's acceptance of [proposalRumor] against [listing], through `ListingOrderWriter.agreement`.
  *
  * Refused with `reasonVocabulary` `"ListingOrderBuild"` and `reason` `FOR_ANOTHER_LISTING` when the
- * proposal's `item` names a different listing, then with `"DeadlineRefusal"` exactly as
- * [buildProposalAgainst] is, then with `"ProposalDeadlineRefusal"` — `PROPOSAL_EXPIRED` or
- * `PROPOSAL_CANNOT_SAY` — when the proposal's own `expiration`, §7.5's deadline for acceptance,
- * refuses against [environment]'s clock; otherwise exactly what [buildStatusUpdate] answers for `accepted` with
- * the proposal's own order id, `item`, terms and fee recipient. The proposal is decoded by
- * `OrderProposal.decode`, so one it refuses comes back under `ChannelRejection`.
+ * proposal's `item` names a different listing, or `NOT_FROM_REQUEST_AUTHOR` when the listing is a
+ * request and somebody other than its author ordered on it (§7.5), then with `"DeadlineRefusal"` exactly
+ * as [buildProposalAgainst] is, then with `"ProposalDeadlineRefusal"` — `DELIVERY_PASSED`,
+ * `PROPOSAL_EXPIRED` or `PROPOSAL_CANNOT_SAY` — when the proposal's own `deliver_by` or its `expiration`,
+ * §7.5's deadline for acceptance, refuses against [environment]'s clock; otherwise exactly what
+ * [buildStatusUpdate] answers for `accepted` with the proposal's own order id, `item`, terms and fee
+ * recipient. The proposal is decoded by `OrderProposal.decode`, so one it refuses comes back under
+ * `ChannelRejection`.
+ *
+ * The price is the buyer's, and no price is refused: [JsBuildResult.checksNotPerformedHere] names `PRICE`
+ * unless it is the offer's own.
  *
  * @param proposalRumor the buyer's `kind:16` `type=1`, as [open] handed it back.
  */
@@ -556,11 +562,12 @@ internal fun RumorBuild.asJsBuildResult(): JsBuildResult = when (this) {
 }
 
 /**
- * `ListingOrderBuild`'s six cases. `private`, so it is no helper `JsSurfaceTest` has to count: it is
+ * `ListingOrderBuild`'s seven cases. `private`, so it is no helper `JsSurfaceTest` has to count: it is
  * the two `…Against` entry points' and [buildProposalForBid]'s shared tail and nothing else's.
  */
 private fun ListingOrderBuild.asListingOrderResult(): JsBuildResult = when (this) {
-    is ListingOrderBuild.Built -> jsBuilt(event)
+    is ListingOrderBuild.Built ->
+        jsBuilt(event, checksNotPerformedHere?.map { it.name }?.toTypedArray())
     ListingOrderBuild.ForAnotherListing -> jsRefused(
         "FOR_ANOTHER_LISTING",
         "ListingOrderBuild",
@@ -568,6 +575,13 @@ private fun ListingOrderBuild.asListingOrderResult(): JsBuildResult = when (this
         null,
         "§7.5's `item` names the listing a proposal derives from, and this proposal's names a different " +
             "listing from the one handed in, so that listing's §5.6 deadline says nothing about it",
+    )
+    ListingOrderBuild.NotFromRequestAuthor -> jsRefused(
+        "NOT_FROM_REQUEST_AUTHOR",
+        "ListingOrderBuild",
+        ChannelVocabulary.ITEM,
+        null,
+        "§7.5: only the author of a request orders on it, and this proposal was sealed by a different key",
     )
     ListingOrderBuild.WrongParties -> jsRefused(
         "WRONG_PARTIES",
@@ -604,8 +618,8 @@ private fun ListingOrderBuild.asListingOrderResult(): JsBuildResult = when (this
                 "§4.6: the proposal carries a deadline, and the injected clock was silent or negative, so " +
                     "it could not be judged"
             ProposalDeadlineRefusal.DELIVERY_PASSED ->
-                "§6: the bid's `deliver_by` is a deadline evaluated against the injected clock, and the " +
-                    "clock has reached it, so no proposal carries it"
+                "§7.5: the order's `deliver_by` is the deadline for the delivery, and the injected clock " +
+                    "has reached it, so no order is proposed or accepted with it"
         },
     )
     is ListingOrderBuild.Refused -> refusal.asJsBuildResult()

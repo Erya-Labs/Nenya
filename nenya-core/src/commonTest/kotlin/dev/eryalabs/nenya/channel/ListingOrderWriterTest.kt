@@ -14,6 +14,7 @@ import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -42,6 +43,20 @@ class ListingOrderWriterTest {
             NenyaClock.FAIL_CLOSED, FakeClock(-1L), FakeClock(Long.MIN_VALUE), FakeClock(0L),
             FakeClock(DEADLINE - 1), FakeClock(DEADLINE), FakeClock(DEADLINE + 1), FakeClock(Long.MAX_VALUE),
         )
+
+        /** A reading before every deadline a case carries: `RumorWriterFixtures` draws each after it. */
+        const val EARLY: Long = ListingFixtures.CREATED_AT
+
+        /** [case]'s own `deliver_by` at [clock], judged here rather than through the writer under test. */
+        fun deliveryRefusal(case: RumorWriterFixtures.Case, clock: NenyaClock): ProposalDeadlineRefusal? {
+            val deliverBy = terms(case).deliverBy ?: return null
+            val reading = (clock.now() as? SeamAnswer.Provided)?.value ?: -1L
+            return when {
+                reading < 0L -> ProposalDeadlineRefusal.PROPOSAL_CANNOT_SAY
+                reading >= deliverBy -> ProposalDeadlineRefusal.DELIVERY_PASSED
+                else -> null
+            }
+        }
 
         /** A listing of [kind] carrying [expiration], or none. */
         fun listing(kind: Int, expiration: Long?): Listing {
@@ -93,7 +108,7 @@ class ListingOrderWriterTest {
             val listing = listing(kind, DEADLINE)
             for (case in PROPOSALS) {
                 val what = "$case against kind $kind"
-                val answer = build(listing, FakeClock(DEADLINE - 1), case)
+                val answer = build(listing, FakeClock(EARLY), case)
                 when (val expected = direct(listing, case)) {
                     is RumorBuild.Built -> {
                         RumorWriterFixtures.assertSameBytes(built(answer, what).event, expected.event, what)
@@ -118,7 +133,7 @@ class ListingOrderWriterTest {
             val listing = listing(kind, DEADLINE)
             for (case in PROPOSALS) {
                 val what = "$case against kind $kind"
-                val answer = build(listing, FakeClock(DEADLINE - 1), case)
+                val answer = build(listing, FakeClock(EARLY), case)
                 if (answer !is ListingOrderBuild.Built) continue
                 val proposal = OrderProposal.decode(RumorWriterFixtures.bound(answer.event))
                 assertEquals(listing.coordinate, proposal.item.coordinate, what)
@@ -131,7 +146,9 @@ class ListingOrderWriterTest {
     @JsName("a_listing_without_expiration_builds_under_FAIL_CLOSED_and_never_reads_the_clock")
     @Test
     fun `a listing without expiration builds under FAIL_CLOSED and never reads the clock`() {
-        val case = PROPOSALS.first { direct(listing(ListingFixtures.KINDS[0], null), it) is RumorBuild.Built }
+        val case = PROPOSALS.first {
+            terms(it).deliverBy == null && direct(listing(ListingFixtures.KINDS[0], null), it) is RumorBuild.Built
+        }
         for (kind in ListingFixtures.KINDS) {
             val listing = listing(kind, null)
             built(build(listing, NenyaClock.FAIL_CLOSED, case), "kind $kind under FAIL_CLOSED")
@@ -181,7 +198,9 @@ class ListingOrderWriterTest {
     @JsName("every_answer_is_the_deadline_gate_s_and_then_the_writer_s")
     @Test
     fun `every answer is the deadline gate's and then the writer's`() {
+        // Between the gate and the writer, the order's own `deliver_by`, as [deliveryRefusal] judges it.
         var refusals = 0
+        var late = 0
         var permits = 0
         for (kind in ListingFixtures.KINDS) {
             for (expiration in EXPIRATIONS) {
@@ -197,6 +216,12 @@ class ListingOrderWriterTest {
                                 refusals++
                             }
                             DeadlineGate.Permitted -> {
+                                val refusal = deliveryRefusal(case, clock)
+                                if (refusal != null) {
+                                    assertEquals(ListingOrderBuild.ProposalDeadlineRefused(refusal), answer, what)
+                                    late++
+                                    continue
+                                }
                                 when (val expected = direct(listing, case)) {
                                     is RumorBuild.Built ->
                                         RumorWriterFixtures.assertSameBytes(built(answer, what).event, expected.event, what)
@@ -213,13 +238,49 @@ class ListingOrderWriterTest {
                 }
             }
         }
-        assertTrue(refusals > 0 && permits > 0, "$refusals refusal(s) and $permits permit(s): both must be drawn")
+        assertTrue(
+            refusals > 0 && late > 0 && permits > 0,
+            "$refusals refusal(s), $late for the delivery and $permits permit(s): all must be drawn",
+        )
+    }
+
+    @JsName("a_deliver_by_that_has_passed_is_not_proposed")
+    @Test
+    fun `a deliver_by that has passed is not proposed`() {
+        val case = PROPOSALS.first {
+            terms(it).deliverBy != null && direct(listing(ListingFixtures.KINDS[0], null), it) is RumorBuild.Built
+        }
+        val deliverBy = terms(case).deliverBy!!
+        for (kind in ListingFixtures.KINDS) {
+            val open = listing(kind, null)
+            for (reading in listOf(deliverBy, deliverBy + 1, Long.MAX_VALUE)) {
+                assertEquals(
+                    ListingOrderBuild.ProposalDeadlineRefused(ProposalDeadlineRefusal.DELIVERY_PASSED),
+                    build(open, FakeClock(reading), case),
+                    "kind $kind at $reading",
+                )
+            }
+            assertIs<ListingOrderBuild.Built>(build(open, FakeClock(deliverBy - 1), case), "kind $kind a second before")
+        }
+    }
+
+    /** §5.3: a listing's `deliver_by` is advisory. It refuses no order that carries none of its own. */
+    @JsName("the_listing_s_own_deliver_by_refuses_nothing")
+    @Test
+    fun `the listing's own deliver_by refuses nothing`() {
+        val tags = ListingFixtures.minimalOffer() + listOf(listOf("deliver_by", "1"))
+        val listing = ListingFixtures.decode(tags, ListingFixtures.KINDS[1], index = 1)
+        val case = PROPOSALS.first { terms(it).deliverBy == null && direct(listing, it) is RumorBuild.Built }
+        val answer = built(build(listing, FakeClock(DEADLINE), case), "$case")
+        assertNull(answer.checksNotPerformedHere, "a proposal carries its user's own terms, so nothing is left to compare")
     }
 
     @JsName("the_deadline_is_checked_before_the_message_and_never_against_created_at")
     @Test
     fun `the deadline is checked before the message and never against created_at`() {
-        val case = PROPOSALS.first { direct(listing(ListingFixtures.KINDS[0], DEADLINE), it) is RumorBuild.Built }
+        val case = PROPOSALS.first {
+            terms(it).deliverBy == null && direct(listing(ListingFixtures.KINDS[0], DEADLINE), it) is RumorBuild.Built
+        }
         // An author key the writer refuses as MALFORMED_EVENT_FIELD: against a live listing that is the
         // answer, and against an expired one the deadline is, because it is checked first.
         val broken = RumorEnvelope("not hex", case.envelope.createdAt, case.envelope.counterparties)
@@ -251,7 +312,7 @@ class ListingOrderWriterTest {
     @Test
     fun `the clock is read once per proposal against an expiring listing`() {
         val counting = CountingClock(DEADLINE - 1)
-        build(listing(ListingFixtures.KINDS[0], DEADLINE), counting, PROPOSALS.first())
+        build(listing(ListingFixtures.KINDS[0], DEADLINE), counting, PROPOSALS.first { terms(it).deliverBy != null })
         assertEquals(1, counting.reads)
     }
 }

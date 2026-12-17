@@ -124,6 +124,9 @@ class ChannelStructureTest {
             // T57's §7.5 deadline for acceptance, refusing an agreement past the proposal's `expiration`.
             "ListingOrderBuild\$ProposalDeadlineRefused",
             "ProposalDeadlineRefusal",
+            // §7.5's buyer on a request, and what an agreement leaves its caller to compare (§7.6).
+            "ListingOrderBuild\$NotFromRequestAuthor",
+            "AgreementCheck",
             // T59's §6.1 private bid, read back.
             "PrivateBid",
             "PrivateBid\$Companion",
@@ -173,6 +176,7 @@ class ChannelStructureTest {
             "ChannelRejection.valueOf",             // ditto
             "OrderMessageKind.valueOf",             // ditto
             "ProposalDeadlineRefusal.valueOf",      // ditto
+            "AgreementCheck.valueOf",               // ditto
             "RumorKind.valueOf",                    // ditto
             // §7.6, revision `1.5`: the provider's pubkey **as the caller resolved it**, 64 hex
             // characters, read the way §4.3 reads one. It is the opposite of the shape this list
