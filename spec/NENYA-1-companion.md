@@ -32,7 +32,7 @@ NENYA-1 §0 names the current revision. No revision has changed the `["nenya", "
 | `1.15` | 2026-11-04 | A fee is not enforced against the buyer (§8). §9.2: a buyer's order becomes `paid` only with a verified receipt from each payee with a non-zero expected amount, as before; a provider's release needs only a verified receipt for its own `payee=provider` request; the six checks do not bind a fee recipient in that role. §10.3: the release is sent once the evidence §9.2 requires for a release has verified, and a buyer MAY hold a release received before its order is `paid` and apply it then. §11's lead: §11.1 and §11.2 state the buyer's order, a provider MAY keep an order by the same table, and a fee recipient holds no order state in that role. §2, §8.5, §8.6, §13, §16.3 and §18 worded to match. No tag, kind, state, transition, fee arithmetic or evidence rule changed, and the version tag is unchanged (Appendix B). `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1083–1097 to 1095–1109), its `(from, to)` pairs unchanged. |
 | `1.16` | 2026-11-05 | A buyer's fee-bearing order waits for the fee request (§8.8). Without a valid fee request it does not reach `awaiting_payment`; while it waits in `committed` the buyer SHOULD NOT pay the provider's invoice; an implementation MUST surface the wait as *waiting for the fee request* and MUST offer a cancellation, sent to the provider as §11.2's sealed `type=3`; a fee request received once the order is `cancelled`, `expired` or `disputed` advances nothing, and the buyer MAY propose a new order, keeping a bid's `fee` term (§8.4). §7.5: `expiration` is also applied to an order not yet `paid`, which §11.2's rows already applied. §16.3 and §18 worded to match. No tag, kind, state, transition, fee arithmetic or evidence rule changed, and the version tag is unchanged (Appendix B). `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1095–1109 to 1114–1128), its `(from, to)` pairs unchanged. |
 | `1.17` | 2026-12-01 | `OPEN-6` closed as an OPTIONAL review primitive, a new §19. After an order, its buyer and its provider MAY review each other with 1 to 5 stars in a GammaMarkets `kind:31555` event, named or anonymous. Each review carries a closed-shape `kind:20404` statement signed by the person reviewed: the buyer's rides a new `kind:16` `type=7`, which advances no state, and the provider's rides its `type=2` as a `review_statement` tag; `review_key` and `review_salt` MUST NOT ride a `type=1`, which §8.7 forwards to the fee recipient. A review's signature and its statement's are verified, nothing unverified is shown or counted, and at most one review counts per statement, a named one first. §0, §1, §4.3, §4.5, §7.4, §7.5, §7.6, §9.1, §11.2, §12, §13, §15, §16, §17, §18 and Appendix B worded to match. No existing tag, kind, state, transition, fee arithmetic or evidence rule changed, and the version tag is unchanged (Appendix B, which now names a kind used only by an OPTIONAL feature as minor). `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1114–1128 to 1128–1142), its `(from, to)` pairs unchanged. |
-| `1.18` | 2026-12-17 | Four ways for a counterparty to stop or undo an order closed. §9.2: a receipt counts only when the order's buyer sealed it, and one sealed by any other key, the provider's and the fee recipient's included, MUST be rejected; §9.2's example already showed the buyer's key. §9.2, §11.1, §11.2 and §11.3: a buyer's order becomes `paid` when the provider's receipt verifies; a fee receipt is recorded separately, before or after that, and never holds the order, which still waits in `committed` for the fee request (§8.8). §8.5 and §9.2 check 6: a fee receipt is accepted from `awaiting_payment` on, so in `paid`, `released` and `settled` too. §8.6: a `type=2` whose invoice has the payment hash of one accepted for another payee is rejected, where before only the same invoice string was. §7.1: a gift wrap MUST NOT carry an `expiration` tag and a reader rejects one that does; a deletion request or a missing wrap never undoes an accepted message. §16.3, §17 and §18 worded to match. §8.4: a message whose fee term diverges is rejected, and it no longer aborts an order that has accepted its fee payment request. Checks 1 to 5 on a receipt are unchanged; check 6 now accepts a fee receipt in the later states. Every tag, kind and state, the fee arithmetic and the set of `(from, to)` pairs are unchanged. Appendix B counts a change of the evidence rule as major. The version tag stays `1` all the same: no message changes, and a receipt the stricter rule rejects was never the buyer's. A tightening for senders only where they set an expiry on a wrap, sealed a receipt that was not theirs, or reused a payment hash. An implementation of an earlier revision reads every message a `1.18` sender writes. `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1128–1142 to 1141–1155), its `(from, to)` pairs unchanged. |
+| `1.18` | 2026-12-17 | Four ways for a counterparty to stop or undo an order closed. §9.2: a receipt counts only when the order's buyer sealed it, and one sealed by any other key, the provider's and the fee recipient's included, MUST be rejected; §9.2's example already showed the buyer's key. §9.2 also: a receipt whose sender was compared with no buyer does not count. §9.2, §11.1, §11.2 and §11.3: a buyer's order becomes `paid` when the provider's receipt verifies; a fee receipt is recorded separately, before or after that, and never holds the order. The order waits in `committed` for the fee request only before any payment (§8.8): a verified payment to the provider makes it `paid` from there, by a new transition `committed → paid`, and §11 no longer keeps a provider's copy in `committed`. §8.5: a fee receipt is accepted in `paid`, `released` and `settled` too, and a fee request once in those states where the order became `paid` without one; neither moves a state. §8.6: of two requests whose invoices have one payment hash, the fee recipient's is rejected, whichever arrived first, where before only the same invoice string was rejected and the later request was the one that lost; an expired fee invoice is not replaced, and the fee is then no longer payable through the order. §8.4 and §6: a message whose fee term diverges is rejected and changes no state, where before it aborted the order. §9.2 check 6 now says which message each party seals: the fee request the fee recipient, the receipt the buyer. §7.1: a gift wrap MUST NOT carry an `expiration` tag and a reader rejects one that does, so disappearing messages are ruled out for an order; a deletion request or a missing wrap never undoes an accepted message; accepted messages are kept with their times and their order, and an order is rebuilt from them at those times. §16.3, §17 and §18 worded to match. Checks 1 to 5 on a receipt are unchanged. Every tag, kind and state and the fee arithmetic are unchanged; the set of `(from, to)` pairs gains the one above. Appendix B counts a change of the evidence rule as major, and names this revision as an exception: the version tag stays `1` because no implementation of `1.17` was deployed. A tightening for senders only where they set an expiry on a wrap, sealed a receipt that was not theirs, or reused a payment hash. `nenya-1-11.2-transitions.psv` regenerated (row block moved from lines 1128–1142 to 1169–1184), with the new pair. |
 
 ## 1. Motivation and scope
 
@@ -152,12 +152,19 @@ discarded before any decryption. Relays and event stores drop an event at the ti
 `expiration` tag names, so a wrap carrying one could be counted once and be gone at the next load; a
 reader that refuses it never counts it. The wrap's throwaway key belongs to its sender, who can
 therefore also sign a valid deletion request for a wrap it sent. That is why an accepted message is
-kept by the implementation and not looked up again on relays. NIP-59 requires an unsigned rumor: a `sig` key on one comes from a
-sender that misunderstands the construction or from an attempt to pass the rumor off as signed. An
-unknown top-level key indicates another protocol or a value smuggled past a lenient parser. Seal and
-wrap timestamps are never grounds for rejection (§4.6), because the write procedure backdates them
-by up to two days. The signature steps are conditional because a reader without a verifier would
-otherwise receive nothing; verifying and then ignoring the result is what is ruled out.
+kept by the implementation and not looked up again on relays. It is kept with the time it was first
+accepted, because an order rebuilt later is otherwise judged by a later clock: the provider's
+invoice has expired by then, it is refused, the receipt for it finds no stored request, and an order
+that was paid reads as unpaid and asks for a second payment. The order of the messages is kept for
+the same reason, since each one is judged against the state the earlier ones produced. Some NIP-17
+clients offer disappearing messages, which put the NIP-40 tag on the wrap. A sender that used them
+would believe its message was sent, while every reader refuses it. NIP-59 requires an unsigned
+rumor: a `sig` key on one comes from a sender that misunderstands the construction or from an
+attempt to pass the rumor off as signed. An unknown top-level key indicates another protocol or a
+value smuggled past a lenient parser. Seal and wrap timestamps are never grounds for rejection
+(§4.6), because the write procedure backdates them by up to two days. The signature steps are
+conditional because a reader without a verifier would otherwise receive nothing; verifying and then
+ignoring the result is what is ruled out.
 
 The fee term is signed by the seal that carries it (§7.2), not by a signature on the rumor.
 Reporting a message as signature-verified is permitted, not required, since "authenticated by
@@ -198,16 +205,27 @@ fee-bearing order unable to reach `awaiting_payment`, Appendix A step 6 included
 invariant 2 that forbids the request rather than the payment tests the wrong thing. A fee paid
 earlier could not be recovered on a refund, because the fee recipient has no refund obligation.
 
+A message with another fee term is refused and does nothing else (§8.4). Until revision `1.18` it
+aborted the order, which gave anyone who could send such a message a way to end a trade: the fee
+recipient by repeating its request with another rate, and either party after the payment. Refusing it
+protects the buyer as well, because the term it agreed to is the only one that counts. A user that
+does not want to go on with a party that tried it cancels before paying.
+
 A combined invoice (§8.6) makes one party receive and forward money that is not its own. That is
 custody, and in most jurisdictions money transmission. One invoice offered as both payees' bills
 amounts to the same, and refusing it at storage stops it before the buyer pays. So do two different
 invoices with one payment hash: whoever pays the first cannot pay the second, because a Lightning
-node pays a hash once. A fee recipient that had learnt the provider's payment hash could use such an
-invoice to make a fee that can never be settled. A provider invoice
+node pays a hash once. A fee recipient that has learnt the provider's payment hash can send such an
+invoice before the provider's arrives. If the later of the two were the one refused, the provider's
+invoice would be, and the order could not be paid. So the fee recipient's is refused in both orders of
+arrival. The exception is a fee receipt that was already recorded: that payment is made, and the
+provider has to bill with a hash of its own. A provider invoice
 sealed by another key is someone else's bill, and §9.2 check 1 would anchor the order's evidence to
 it. Check 1 compares against a stored string, so a second accepted `type=2` would change which
 payment settles the order. This refuses a provider re-sending an unanswered invoice: an invoice that
-expires unpaid is not re-issued, and the order follows §11.2 instead. An expired invoice is refused
+expires unpaid is not re-issued, and the order follows §11.2 instead. The same holds for a fee
+invoice. The order goes on without it, and the fee can then not be paid through the order at all, so
+asking the buyer for it would ask for something the buyer cannot do. An expired invoice is refused
 at acceptance because the buyer would otherwise be shown a bill nothing will settle; §9.2 check 5
 remains for evidence checked against a store the implementation did not write. The fee-invoice
 binding of §8.7 uses only the checks §7.2 already requires, and makes the fee recipient a
@@ -221,23 +239,26 @@ and the fee recipient, so a provider that is not also the fee recipient cannot s
 evidence it verified itself (§11). The alternative, in which the buyer also sends the provider the
 fee invoice and receipt and the provider waits, was rejected. A buyer and a provider can settle
 privately outside the protocol, so such a check would bind only an honest provider, and the wait
-would add a further dependence on the fee recipient. A buyer's own order still needs the fee
-invoice to reach `awaiting_payment` (§11.2).
+would add a further dependence on the fee recipient.
 
 A buyer's order does not wait for the fee receipt either (§9.2). Until revision `1.18` it did, and a
 fee recipient could use that: an invoice that no route can pay, or that its node refuses, left a
 buyer that had paid the provider in `awaiting_payment` until the order expired, with the release
-refused. The provider's payment is the one the file depends on. The fee stays owed, and a client
-shows it as open.
+refused. The provider's payment is the one the file depends on. A client shows that no fee receipt
+has come. That is all it records: a fee whose invoice ran out cannot be paid any more.
 
-A buyer's order waits for the fee request and does not go on without it (§8.8). A buyer cannot tell
+Before any payment, a buyer's order waits for the fee request (§8.8). A buyer cannot tell
 a fee recipient that did not answer from a message that did not arrive, and §8.1's check does not
 cover this case, because a fee recipient with a `kind:10050` can still fail to answer. A buyer that
 has paid neither invoice has moved no money, so it loses none by cancelling and proposing a new
-order. The alternative, in which the order goes on without the fee request, was rejected: it would
-change §8.5, §9.2 check 6 and §11.2 for a case the buyer can end by cancelling. At that point no
-money has moved; once the provider is paid a cancellation recovers nothing, which is why the order
-waits for the fee request and not for the fee receipt. A fee recipient that
+order. The alternative, in which the buyer is asked for the provider's payment without the fee
+request, was rejected: it would let a buyer pay into a trade whose fee nobody has billed, in a case
+the buyer can end by cancelling. Once the provider is paid, a cancellation recovers nothing, and the
+wait has nothing left to protect. So a verified payment to the provider makes the order `paid` from
+`committed`. Without that transition an order could not be read from its own messages: on a buyer's new
+device, or in the provider's copy, where no fee request arrives, an order that was paid would read
+`committed`, and a cancellation or the order's expiry would close it. A fee request that comes after
+that is accepted and can be paid, and it moves no state. A fee recipient that
 is not also the provider is not told of a cancellation, and a fee recipient holds no order state in
 that role.
 
@@ -248,7 +269,9 @@ preimage only when the payment settles (§9.2), so a buyer obtains it only by pa
 holds the preimage from the moment it makes the invoice, so it can fabricate a receipt against its own
 invoice that passes all six checks. Such a receipt would move a buyer that has not paid to `paid`,
 where it can no longer cancel. The buyer's seal is the one thing the payee cannot supply, so §9.2
-counts no receipt without it. The check needs only SHA-256. Each
+counts no receipt without it. An order that was opened from its terms alone, without the `type=1` they
+came in, knows no buyer to compare the seal with, and an order that took the receipt all the same
+would be open to the same forgery. The check needs only SHA-256. Each
 accepted request is stored with its acceptance time (§17 item 6) because a receipt cannot be checked
 against a discarded invoice, and an invoice live when paid does not become unpaid by expiring later.
 A fee that computes to zero has no invoice; waiting for one would leave the order to expire. Ecash
@@ -343,8 +366,9 @@ that model:
 again. The client-local policies that closed decisions permit are §8.1's fee limit and §6.1's
 private bidding, each with its own visibility rule, and whether to offer §19's reviews. Of the
 decisions in §16.3, §4.4 gives the reason for `SAT`, §4.3 for rejecting duplicate tags, §8 for a fee
-not enforced against the buyer and for a buyer's order that waits for the fee request, and §11.4
-the cost of pay-on-delivery.
+not enforced against the buyer, for a buyer's order that waits for the fee request before any
+payment and for one that becomes `paid` on the payment to the provider alone, and §11.4 the cost of
+pay-on-delivery.
 
 ### 16.1 Closed decisions
 
@@ -374,12 +398,12 @@ Fixtures and test vectors can use the fixed number; `1.0` barred fixtures until 
 
 The fee §8 guards against is a hidden one, not a large one. A cap does nothing about a fee absent
 from the tag, and a capped implementation refuses legal, signed, disclosed events. Disclosure is the
-protection: a fee both parties see in bps and msat, in a term neither can alter without aborting the
-order. Lower limits are client-local policy (§8.1), which leaves the choice with the operator who
-bears it. The `500` bps confirmation floor was interim in `1.0`, tied to this item; `1.2` kept it as
-a standing part of the decision, because disclosure without active acknowledgement lets a 9000 bps
-term be clicked past. The floor refuses no legal term and rejects no peer. `500` is a UI threshold
-that appears in no event, and a client can confirm more often.
+protection: a fee both parties see in bps and msat, in a term neither can alter, because a message
+with another one is refused. Lower limits are client-local policy (§8.1), which leaves the choice
+with the operator who bears it. The `500` bps confirmation floor was interim in `1.0`, tied to this
+item; `1.2` kept it as a standing part of the decision, because disclosure without active
+acknowledgement lets a 9000 bps term be clicked past. The floor refuses no legal term and rejects no
+peer. `500` is a UI threshold that appears in no event, and a client can confirm more often.
 
 `OPEN-3`, public versus private bids as the default (closed: public is the default). Public bids
 give price discovery and a reputation trail. Private bids give the bidder anonymity but make the
@@ -527,9 +551,9 @@ party. The same trade is drawn in [`../docs/trade-sequence.svg`](../docs/trade-s
     F  → B  (sealed) kind:16 type=2  payee=fee,F
                      bolt11 for exactly  2 250 000 msat
                      (sealed by F's own key, §8.7; F publishes a kind:10050, §8.1.
-                      Both invoices are accepted in this transition, the only point
-                      at which a fee invoice is legal, §8.5. A fee of 0 msat would
-                      mean no fee invoice and none awaited, §8.3.)
+                      Both invoices are accepted in this transition. A fee invoice is
+                      refused before it, §8.5. A fee of 0 msat would mean no fee
+                      invoice and none awaited, §8.3.)
                                                                        state: awaiting_payment
 7.  B pays both.
     B  → P  (sealed) kind:17  payee=provider  payment=lightning,<bolt11>,<preimage>

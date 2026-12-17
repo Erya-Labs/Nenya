@@ -56,28 +56,30 @@
 # only the first column changed, and the set of (from, to) pairs is identical. A transcription
 # change under STOP RULE 1, as above.
 #
-# Regenerated for revision `1.18`, which added lines to §7.1, §8.5, §9.2 and, below
-# the table, §11.3. The row block moved from lines 1128–1142 to 1141–1155, a uniform shift. The
-# trigger cell of `awaiting_payment → paid` was reworded; the rows, and so the set of (from, to)
-# pairs, are the same. A transcription change under STOP RULE 1, as above.
+# Regenerated for revision `1.18`, which added lines to §7.1, §8.4, §8.5, §8.6, §8.8, §9.2 and, below
+# the table, §11.3. The row block moved from lines 1128–1142 to 1169–1184. It gained one row,
+# `committed → paid`: a verified payment to the provider makes an order paid that still waited for
+# the fee request. The trigger cell of `awaiting_payment → paid` was reworded. A transcription
+# change under STOP RULE 1, as above.
 
-1141 | — | proposed
-1142 | proposed | accepted
-1143 | proposed | cancelled
-1144 | proposed | expired
-1145 | accepted | committed
-1146 | accepted | cancelled
-1146 | accepted | expired
-1147 | committed | awaiting_payment
-1148 | committed | cancelled
-1148 | committed | expired
-1148 | committed | disputed
-1149 | awaiting_payment | paid
-1150 | awaiting_payment | cancelled
-1150 | awaiting_payment | expired
-1150 | awaiting_payment | disputed
-1151 | paid | released
-1152 | paid | disputed
-1153 | released | settled
-1154 | released | disputed
-1155 | released | disputed
+1169 | — | proposed
+1170 | proposed | accepted
+1171 | proposed | cancelled
+1172 | proposed | expired
+1173 | accepted | committed
+1174 | accepted | cancelled
+1174 | accepted | expired
+1175 | committed | awaiting_payment
+1176 | committed | paid
+1177 | committed | cancelled
+1177 | committed | expired
+1177 | committed | disputed
+1178 | awaiting_payment | paid
+1179 | awaiting_payment | cancelled
+1179 | awaiting_payment | expired
+1179 | awaiting_payment | disputed
+1180 | paid | released
+1181 | paid | disputed
+1182 | released | settled
+1183 | released | disputed
+1184 | released | disputed

@@ -73,7 +73,7 @@
   <text x="840" y="330" fill="#9aa0b8" font-size="12" text-anchor="middle">kind:17 &#183; payee=fee</text>
   <text x="840" y="346" fill="#9aa0b8" font-size="12" text-anchor="middle">&#167;9.2 check 6</text>
 
-  <!-- divergence ticks into the abort strip -->
+  <!-- divergence ticks into the mismatch strip -->
   <line x1="120" y1="358" x2="120" y2="376" stroke="#e5484d" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.5"/>
   <line x1="300" y1="358" x2="300" y2="376" stroke="#e5484d" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.5"/>
   <line x1="480" y1="358" x2="480" y2="376" stroke="#e5484d" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.5"/>
@@ -81,7 +81,7 @@
   <line x1="840" y1="358" x2="840" y2="376" stroke="#e5484d" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.5"/>
 
   <rect x="40" y="376" width="880" height="32" rx="8" fill="none" stroke="#e5484d" stroke-width="1.6"/>
-  <text x="480" y="396" fill="#e5484d" font-size="12" text-anchor="middle">a message that diverges is rejected as a terms mismatch; the order is aborted unless its fee payment request is already accepted</text>
+  <text x="480" y="396" fill="#e5484d" font-size="12" text-anchor="middle">a message that diverges is rejected as a terms mismatch and changes no state; before the provider is paid, the user MAY cancel</text>
 
   <text x="40" y="430" fill="#9aa0b8" font-size="12">Also OPTIONAL on payee=provider requests and receipts, whose amount the fee does not enter; where present, it MUST match.</text>
 

@@ -29,8 +29,8 @@ serves it.
 Bids (`kind:1111`) are NIP-22 comments proposing terms on a request, or on an offer as a
 counter-offer. A bid is public by default, including its price, terms and author. A private bid
 (`kind:16` `type=6`) carries the same terms over the private channel. A bid creates no obligation
-and advances no order state, but a fee term on a bid binds the bidder: a later divergence aborts
-the order.
+and advances no order state, but a fee term on a bid binds the bidder: a later message with another
+fee term is rejected.
 
 Details: §4.2, §4.5, §5, §6.
 
@@ -40,8 +40,10 @@ Every message after the bid is a NIP-17 private message in three layers. The rum
 message, with the true time in `created_at`. The seal (`kind:13`) is the rumor encrypted with
 NIP-44 and signed by the sender's key. The gift wrap (`kind:1059`) is the seal encrypted again and
 signed by a one-time key, with exactly one `p` tag naming the recipient. A wrap that carries an
-`expiration` tag is rejected, and a message once accepted keeps counting if its wrap is later
-deleted or missing.
+`expiration` tag is rejected, so a message sent with disappearing messages switched on never reaches
+the other side. A message once accepted keeps counting if its wrap is later deleted or missing. The
+implementation keeps it, with the time and the order in which it was accepted, and rebuilds an order
+from kept messages at those times.
 
 ![The envelope: rumor, seal and wrap, their keys, timestamps and size bounds, and the read order](../docs/envelope-nesting.svg)
 
@@ -74,9 +76,9 @@ Details: §7, §8.1.
 3. `committed`: the provider commits to the encrypted file's URL and hashes.
 4. `awaiting_payment`: in the buyer's order, every required payment request has arrived and
    matches the terms.
-5. `paid`: in the buyer's order, the receipt for the provider's payment is verified. The order does
-   not wait for the fee receipt, which is recorded separately. A provider releases on the same
-   receipt.
+5. `paid`: in the buyer's order, the receipt for the provider's payment is verified. That makes the
+   order paid from `committed` too, where the fee request has not arrived. The order does not wait
+   for the fee receipt, which is recorded separately. A provider releases on the same receipt.
 6. `released`: the provider sends the decryption key.
 7. `settled`: the buyer has verified both hashes.
 
@@ -115,19 +117,22 @@ A fee exists only as a signed term: `["fee", "<bps>", "<recipient>"]`, or `["fee
 fee. A proposal without a `fee` tag means zero fee. The protocol range is 0 to 10000 bps. A client
 can apply a lower local limit, reported as that limit and not as a protocol error. Above 500 bps,
 the user confirms the fee explicitly. The term is byte-identical on the proposal, the acceptance,
-the fee payment request and the fee receipt. A message that diverges is rejected, and the order is
-aborted unless its fee payment request is already accepted.
+the fee payment request and the fee receipt. A message that diverges is rejected, reported to the
+user as a terms mismatch, and changes no state. Before the provider is paid, the user can cancel.
 
 The buyer pays two invoices, never one invoice that a party splits: the provider's, for exactly
 the price, and the fee recipient's, for exactly the fee, sealed by the fee recipient's own key and
-accepted only in the transition into `awaiting_payment`. An invoice with the payment hash of the
-other payee's is rejected. A payee is required only if the terms
+accepted no earlier than in `committed`. If the two invoices have one payment hash, the fee
+recipient's is rejected, whichever arrived first. A payee is required only if the terms
 name it and its expected amount is non-zero, so a fee that computes to zero has no invoice. When
 an order with a non-zero fee is committed, the buyer sends the fee recipient a copy of the
 proposal, which tells it the order exists and is not evidence of anything else.
 
-If no valid fee request arrives, the buyer's order does not pass `committed`. The client shows this
-and offers a cancellation (§8.8). The buyer can then propose a new order.
+If no valid fee request arrives, the buyer's order waits in `committed`, and the provider's invoice is
+not presented for payment. The client shows this and offers a cancellation (§8.8). The buyer can then
+propose a new order. A verified payment to the provider ends the wait. A fee request that arrives
+after that is still accepted once, so that the fee can be paid late. A fee invoice that expires unpaid
+is not replaced, and the fee can then no longer be paid through that order.
 
 A fee is not enforced against the buyer. The fee invoice and the fee receipt pass only between the
 buyer and the fee recipient. A provider that is not also the fee recipient cannot see whether the
@@ -142,15 +147,15 @@ status message, a zap receipt or a relay's acceptance is not evidence and change
 The only evidence v1 defines is a Lightning preimage: the 32-byte value whose SHA-256 equals the
 payment hash of a BOLT-11 invoice. The receipt (`kind:17`) carries
 `["payment", "lightning", "<bolt11>", "<preimage>"]`. A receipt counts only from the order's buyer:
-the payee knows the preimage of its own invoice, so one from any other key is rejected. The payment
-counts when:
+the payee knows the preimage of its own invoice, so one from any other key is rejected, and so is one
+whose sender was compared with no buyer. The payment counts when:
 
 1. the invoice is byte-identical to the stored payment request for the same order and payee;
 2. the preimage is lowercase hex of exactly 32 bytes, and its SHA-256 equals the payment hash;
 3. the invoice amount equals the payee's expected amount, and the invoice had not expired when its
    payment request was accepted;
-4. for a fee, the fee term matches, the fee invoice was sealed by the fee recipient's key, and the
-   order has reached `awaiting_payment`. The order can be `paid` already.
+4. for a fee, the fee term matches, the fee request was sealed by the fee recipient's key, and the
+   order is `awaiting_payment`, `paid`, `released` or `settled`.
 
 A fee recipient that is not also the provider holds no order and no stored request, so it cannot
 make check 4; the buyer makes it.
