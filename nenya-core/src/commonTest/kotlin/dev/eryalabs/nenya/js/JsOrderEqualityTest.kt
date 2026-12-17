@@ -143,8 +143,8 @@ class JsOrderEqualityTest {
      * One scenario per constant, each compared against the Kotlin answer in full, and the set of
      * constants reached held equal to `TransitionRejection.entries` minus [UNREACHABLE].
      *
-     * The residue is pinned rather than waved at, and it is one constant with a reason that is not
-     * about this boundary: see [UNREACHABLE].
+     * The residue is pinned rather than waved at, and each constant in it has a reason: see
+     * [UNREACHABLE].
      */
     @Test
     @JsName("stepOrder_reaches_every_refusal_section_11_2_can_return")
@@ -235,21 +235,11 @@ class JsOrderEqualityTest {
     fun `decision B's missing-check set crosses`() {
         val order = OrderFixtures.orders()[OrderState.AWAITING_PAYMENT]
             ?: fail("the fixture chain must reach awaiting_payment")
-        val receipts = setOf(
-            OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-            OrderFixtures.receiptThroughVerify(Payee.FEE, stream = 1),
-        )
-        val crossed = stepOrder(
-            machine = crossedMachine(),
-            order = JsOrder(order),
-            event = JsOrderEvent(
-                type = "receipts_verified",
-                settlements = receipts.map { JsSettlement(it) }.toTypedArray(),
-            ),
-        )
+        val receipt = OrderFixtures.receiptThroughVerify(Payee.FEE, stream = 1)
+        val crossed = recordFeeReceipt(JsOrder(order), JsSettlement(receipt))
         JsFlowFixtures.assertSameOutcome(
             crossed,
-            machine().on(order, OrderEvent.ReceiptsVerified(receipts)),
+            machine().recordFeeReceipt(order, receipt),
             "a fee receipt that skipped check 6",
         )
         assertEquals(
@@ -649,40 +639,6 @@ class JsOrderEqualityTest {
                 ),
             ),
         )
-        add(
-            "one payment offered as evidence of two",
-            TransitionRejection.RECEIPT_PAYMENT_DUPLICATED,
-            state(OrderState.AWAITING_PAYMENT),
-            OrderEvent.ReceiptsVerified(
-                setOf(
-                    OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
-                ),
-            ),
-            crossedReceipts(
-                setOf(
-                    OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
-                ),
-            ),
-        )
-        add(
-            "a fee receipt that skipped §9.2 check 6",
-            TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED,
-            state(OrderState.AWAITING_PAYMENT),
-            OrderEvent.ReceiptsVerified(
-                setOf(
-                    OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receiptThroughVerify(Payee.FEE, stream = 1),
-                ),
-            ),
-            crossedReceipts(
-                setOf(
-                    OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receiptThroughVerify(Payee.FEE, stream = 1),
-                ),
-            ),
-        )
 
         // ------------------------------------------------------------------ §10.3's and §10.4's
         add(
@@ -752,7 +708,10 @@ class JsOrderEqualityTest {
     }
 
     /**
-     * The one §11.2 refusal no scenario above reaches, and the reason is not this boundary's.
+     * The §11.2 refusals no scenario above reaches.
+     *
+     * `RECEIPT_PAYMENT_DUPLICATED` and `PAYMENT_CHECKS_NOT_PERFORMED` are a fee receipt's, which since
+     * revision `1.18` refuses no step: [recordFeeReceipt] answers them, and its own test here reaches both.
      *
      * `NO_COMMITMENT_TO_CHECK_AGAINST` guards `release` and `settle` against an order holding no
      * commitment, and **no order the machine can produce is in that shape**: both rows are reached
@@ -768,7 +727,11 @@ class JsOrderEqualityTest {
     private companion object {
 
         val UNREACHABLE: Set<TransitionRejection> =
-            setOf(TransitionRejection.NO_COMMITMENT_TO_CHECK_AGAINST)
+            setOf(
+                TransitionRejection.NO_COMMITMENT_TO_CHECK_AGAINST,
+                TransitionRejection.RECEIPT_PAYMENT_DUPLICATED,
+                TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED,
+            )
     }
 
     // -----------------------------------------------------------------------------------------

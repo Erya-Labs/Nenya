@@ -170,14 +170,19 @@ class OrderControlsTest {
         )
         assertEquals(TransitionRejection.PAYMENT_REQUEST_NOT_REQUIRED, request.reason)
 
-        val receipt = OrderFixtures.refusal(
+        val awaiting = orders.getValue(OrderState.AWAITING_PAYMENT)
+        val receipt = assertIs<OrderOutcome.Refused>(
+            machine.recordFeeReceipt(awaiting, OrderFixtures.receipt(Payee.FEE, 1)),
+        )
+        assertEquals(TransitionRejection.RECEIPT_NOT_REQUIRED, receipt.reason)
+        val paid = OrderFixtures.advanced(
             machine,
-            orders.getValue(OrderState.AWAITING_PAYMENT),
+            awaiting,
             OrderEvent.ReceiptsVerified(
                 setOf(OrderFixtures.receipt(Payee.PROVIDER, 0), OrderFixtures.receipt(Payee.FEE, 1)),
             ),
         )
-        assertEquals(TransitionRejection.RECEIPT_NOT_REQUIRED, receipt.reason)
+        assertFalse(paid.feeReceiptVerified, "beside the provider's it counts for nothing and holds nothing")
     }
 
     /**
@@ -268,39 +273,34 @@ class OrderControlsTest {
                 "this set on its own and the refusal under test would prove nothing",
         )
 
-        val refusal = OrderFixtures.refusal(
+        // The provider was paid, so the order moves (revision `1.18`); the same payment is not the fee's.
+        val paid = OrderFixtures.advanced(
             machine,
             OrderFixtures.orders().getValue(OrderState.AWAITING_PAYMENT),
             OrderEvent.ReceiptsVerified(setOf(provider, fee)),
         )
+        assertFalse(paid.feeReceiptVerified)
+        assertTrue(paid.feeOpen, "the fee is still owed")
+        val refusal = assertIs<OrderOutcome.Refused>(machine.recordFeeReceipt(paid, fee))
         assertEquals(TransitionRejection.RECEIPT_PAYMENT_DUPLICATED, refusal.reason)
-        assertEquals(OrderState.AWAITING_PAYMENT, refusal.order.state)
     }
 
     /**
-     * The shared payment is reported as the shared payment even where a *second* rule also
-     * applies.
-     *
-     * Offered to a zero-fee order, `{provider/H, fee/H}` breaks §8.6's two-payments rule **and**
-     * §8.3's no-fee-invoice rule, and either refusal is correct behaviour. The reason is API a
-     * client branches on, though, so the order of the two checks is pinned rather than left to
-     * whichever happens to be written first: "one payment claimed twice" is the more serious
-     * fact and the one a user needs told.
+     * The provider's payment offered as the fee of an order that owes none is refused as a fee nobody
+     * owes. The reason is API a client branches on, so which of the two rules answers is pinned.
      */
-    @JsName("a_shared_payment_is_named_as_such_even_when_the_payee_is_also_unrequired")
+    @JsName("a_shared_payment_is_named_as_a_fee_nobody_owes_on_an_order_without_one")
     @Test
-    fun `a shared payment is named as such even when the payee is also unrequired`() {
-        val refusal = OrderFixtures.refusal(
+    fun `a shared payment is named as a fee nobody owes on an order without one`() {
+        val paid = OrderFixtures.advanced(
             machine,
             OrderFixtures.orders(OrderFixtures.zeroFeeTerms).getValue(OrderState.AWAITING_PAYMENT),
-            OrderEvent.ReceiptsVerified(
-                setOf(
-                    OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
-                ),
-            ),
+            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receipt(Payee.PROVIDER, stream = 0))),
         )
-        assertEquals(TransitionRejection.RECEIPT_PAYMENT_DUPLICATED, refusal.reason)
+        val refusal = assertIs<OrderOutcome.Refused>(
+            machine.recordFeeReceipt(paid, OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT)),
+        )
+        assertEquals(TransitionRejection.RECEIPT_NOT_REQUIRED, refusal.reason)
     }
 
     /** §8.6 is one invoice per payee, so two receipts for one role are not a duplicate. */

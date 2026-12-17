@@ -114,6 +114,40 @@ class FeeReceiptRecordTest {
     }
 
     /**
+     * The fee's receipt is the fee recipient's to spoil, so nothing about it refuses a set that holds
+     * the provider's. The order is `paid`, the spoiled receipt is left out, and a good one still counts.
+     */
+    @JsName("a_fee_receipt_that_would_not_be_recorded_never_refuses_the_provider_s_beside_it")
+    @Test
+    fun `a fee receipt that would not be recorded never refuses the provider's beside it`() {
+        val spoiled = listOf(
+            OrderFixtures.receipt(Payee.FEE, index = OrderFixtures.OTHER_ORDER_INDEX),
+            OrderFixtures.receiptSealedBy(SettlementFixtures.feeRecipient(OrderFixtures.ORDER_INDEX), Payee.FEE),
+            OrderFixtures.receiptThroughVerify(Payee.FEE),
+            OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
+        )
+        val alone = OrderFixtures.advanced(machine, awaiting, OrderEvent.ReceiptsVerified(setOf(providerReceipt)))
+        for (fee in spoiled) {
+            refused(awaiting.takeUnless { fee === spoiled.last() } ?: alone, fee)
+            val paid = OrderFixtures.advanced(machine, awaiting, OrderEvent.ReceiptsVerified(setOf(providerReceipt, fee)))
+            assertEquals(OrderState.PAID, paid.state)
+            assertTrue(paid.feeOpen, "and it is not recorded")
+            assertEquals(alone.paymentChecksPerformed, paid.paymentChecksPerformed, "nor are its checks")
+            assertEquals(emptySet(), paid.paymentChecksNotPerformedHere)
+            assertEquals(providerReceipt.payment.paymentHash, paid.providerPaymentHash)
+            assertFalse(recorded(paid).feeOpen, "a good one still counts")
+        }
+
+        val both = OrderFixtures.advanced(
+            machine,
+            awaiting,
+            OrderEvent.ReceiptsVerified(spoiled.toSet() + providerReceipt + feeReceipt),
+        )
+        assertTrue(both.feeReceiptVerified, "a good one among them is recorded")
+        assertEquals(feeReceipt.payment.paymentHash, both.feePaymentHash)
+    }
+
+    /**
      * §8.6's one payment for two, both ways round. Recorded after the provider's it is refused.
      * Recorded before, it does not hold the provider's receipt back, and then counts as no fee.
      */

@@ -201,7 +201,10 @@ public enum class TransitionRejection {
      */
     RECEIPTS_INCOMPLETE,
 
-    /** A verified receipt for a payee that is not required (§8.1, §8.3, §8.6, §9.2). */
+    /**
+     * A verified receipt for a payee that is not required (§8.1, §8.3, §8.6, §9.2): a provider's on a
+     * free order, or, from [OrderMachine.recordFeeReceipt], a fee's on an order that owes no fee.
+     */
     RECEIPT_NOT_REQUIRED,
 
     /**
@@ -248,13 +251,14 @@ public enum class TransitionRejection {
     RELEASE_FOR_ANOTHER_ORDER,
 
     /**
-     * Two receipts for the same payee. §8.6 is one invoice per payee, so a second receipt for a
+     * Two provider receipts in one set. §8.6 is one invoice per payee, so a second receipt for a
      * role is not a duplicate to be collapsed: one of the two is for something else.
      */
     RECEIPT_PAYEE_DUPLICATED,
 
     /**
-     * Two receipts in one set proving the **same** payment. §8.6's non-custodial rule: "A buyer
+     * A fee receipt proving the payment recorded as the **provider's**, from
+     * [OrderMachine.recordFeeReceipt]. §8.6's non-custodial rule: "A buyer
      * paying both the provider and the fee recipient MUST do so with two separate payments to two
      * separate invoices", and an implementation MUST NOT honour a single invoice covering `total_msat`
      * that some party then splits.
@@ -267,8 +271,8 @@ public enum class TransitionRejection {
     RECEIPT_PAYMENT_DUPLICATED,
 
     /**
-     * The receipts offered verified, and at least one §9.2 check that applies to one of them was
-     * never performed. The order is unchanged.
+     * The receipt offered verified, and at least one §9.2 check that applies to it was never
+     * performed. The order is unchanged.
      *
      * §9.2 says an implementation "MUST perform **all**" of its checks before treating a payment as
      * made; §11.1 and §11.2's row define `paid` as receipts "verified per §9.2"; §17 item 6 says
@@ -276,7 +280,7 @@ public enum class TransitionRejection {
      * §11.2 names — and this library fails closed on it rather than advancing with a record of what
      * it skipped. All six checks are now performed on the path this machine consumes (§17 item 6),
      * so this refusal answers a receipt put through a door that skipped one — a fee receipt put
-     * through plain `Settlement.verify` is refused here, missing check 6.
+     * through plain `Settlement.verify` is refused by [OrderMachine.recordFeeReceipt], missing check 6.
      *
      * Raised **after** every other refusal in `awaiting_payment → paid`, so a caller whose receipt
      * set is incomplete, misrouted or duplicated is still told that first. The refusal carries
@@ -1488,7 +1492,15 @@ public class OrderMachine(
                     "the provider's, or this order owes none",
             )
         }
-        if (receipt.payment.paymentHash == order.providerPaymentHash) return onePaymentTwice(order)
+        if (receipt.payment.paymentHash == order.providerPaymentHash) {
+            return refuse(
+                order,
+                TransitionRejection.RECEIPT_PAYMENT_DUPLICATED,
+                "§8.6: the buyer pays the provider and the fee recipient with two **separate** " +
+                    "payments to two separate invoices, and two invoices cannot share a payment " +
+                    "hash. One payment is being offered as evidence of two",
+            )
+        }
         val unperformed = applicableChecks(receipt.payee) - receipt.checksPerformed
         if (unperformed.isNotEmpty()) return refuseChecks(order, unperformed)
         return advance(order.with(feePaymentHash = receipt.payment.paymentHash))
@@ -1515,21 +1527,13 @@ public class OrderMachine(
         else -> null
     }
 
-    private fun onePaymentTwice(order: Order): OrderOutcome = refuse(
-        order,
-        TransitionRejection.RECEIPT_PAYMENT_DUPLICATED,
-        "§8.6: the buyer pays the provider and the fee recipient with two **separate** " +
-            "payments to two separate invoices, and two invoices cannot share a payment " +
-            "hash. One payment is being offered as evidence of two",
-    )
-
     /**
      * §11.2's `awaiting_payment → paid`: the provider's receipt verified per §9.2.
      *
-     * The fee recipient's may be in the set and is then recorded with it, but its absence refuses
-     * nothing (revision `1.18`): a client offers the provider's alone as soon as it verifies and
-     * records the fee's through [recordFeeReceipt]. A free order owes neither and advances on an
-     * empty set.
+     * The fee recipient's may be in the set and is then recorded with it, when [recordFeeReceipt]
+     * would record it. One that is missing or would be refused there refuses nothing here (revision
+     * `1.18`): the order is `paid` and [Order.feeOpen] says the fee is owed. A free order owes
+     * neither receipt and advances without one.
      *
      * The only input is a set of `Settlement.Evidenced`, which exists only where this library
      * hashed a preimage itself **and** matched the invoice against the `type=2` it stored for the
@@ -1544,8 +1548,8 @@ public class OrderMachine(
      *
      * ### The last question asked is whether §9.2 was actually performed (decision B)
      *
-     * §9.2 requires **all** of its checks before a payment may be treated as made, so a receipt set
-     * that holds the provider's, correctly routed and undisputed, is still not `paid` while some check that
+     * §9.2 requires **all** of its checks before a payment may be treated as made, so the provider's
+     * receipt, correctly routed and undisputed, is still not `paid` while some check that
      * applies to it was performed by nobody. That is refused here, and the order does not move. All
      * six checks are performed on the `Settlement` path (§17 item 6), so a priced order reaches
      * `paid` on receipts put through the doors that perform them; a free order — price `0`, no
@@ -1563,10 +1567,10 @@ public class OrderMachine(
      *   fails closed.
      */
     private fun receipts(order: Order, event: OrderEvent.ReceiptsVerified): OrderOutcome {
-        val required = Payee.requiredPayees(order.terms.split)
-        notThisBuyersReceipt(order, event.receipts)?.let { return it }
-        val covered = event.receipts.mapTo(LinkedHashSet()) { it.payee }
-        if (covered.size != event.receipts.size) {
+        val required = Payee.PROVIDER in Payee.requiredPayees(order.terms.split)
+        val provider = event.receipts.filterTo(LinkedHashSet()) { it.payee == Payee.PROVIDER }
+        notThisBuyersReceipt(order, provider)?.let { return it }
+        if (provider.size > 1) {
             return refuse(
                 order,
                 TransitionRejection.RECEIPT_PAYEE_DUPLICATED,
@@ -1574,11 +1578,7 @@ public class OrderMachine(
                     "to be collapsed: one of them is evidence of something else",
             )
         }
-        if (event.receipts.mapTo(HashSet()) { it.payment.paymentHash }.size != event.receipts.size) {
-            return onePaymentTwice(order)
-        }
-        val surplus = covered - required
-        if (surplus.isNotEmpty()) {
+        if (provider.isNotEmpty() && !required) {
             return refuse(
                 order,
                 TransitionRejection.RECEIPT_NOT_REQUIRED,
@@ -1586,7 +1586,7 @@ public class OrderMachine(
                     "§9.2). The payment may well have happened; it is not this order's",
             )
         }
-        if (Payee.PROVIDER in required - covered) {
+        if (provider.isEmpty() && required) {
             return refuse(
                 order,
                 TransitionRejection.RECEIPTS_INCOMPLETE,
@@ -1598,26 +1598,33 @@ public class OrderMachine(
         // been performed, not merely recorded as skipped. `applicableChecks` and never the
         // receipt's own `checksNotPerformedHere` — a record that wrongly subtracted a check would
         // otherwise hide its own omission from the refusal that exists to catch it.
-        val unperformed = event.receipts.flatMapTo(LinkedHashSet()) {
+        val unperformed = provider.flatMapTo(LinkedHashSet()) {
             applicableChecks(it.payee) - it.checksPerformed
         }
         if (unperformed.isNotEmpty()) {
             return refuseChecks(order, unperformed)
         }
+        val paid = order.with(
+            state = OrderState.PAID,
+            // A broken or silent clock records nothing here rather than a time: the refusal is
+            // raised when a deadline is next evaluated, which reads the clock afresh.
+            paidAt = (reading() as? ClockReading.At)?.unixSeconds,
+            providerPaymentHash = provider.paymentHashOf(Payee.PROVIDER),
+        )
+        // §9.2: a fee receipt never keeps the order from `paid`. One that `recordFeeReceipt` would
+        // refuse is left out, and `feeOpen` goes on saying that the fee is owed.
+        val counted = provider + event.receipts.filter {
+            it.payee == Payee.FEE && recordFeeReceipt(paid, it) is OrderOutcome.Advanced
+        }
         return advance(
-            order.with(
-                state = OrderState.PAID,
-                // A broken or silent clock records nothing here rather than a time: the refusal is
-                // raised when a deadline is next evaluated, which reads the clock afresh.
-                paidAt = (reading() as? ClockReading.At)?.unixSeconds,
-                providerPaymentHash = event.receipts.paymentHashOf(Payee.PROVIDER),
-                feePaymentHash = event.receipts.paymentHashOf(Payee.FEE) ?: order.feePaymentHash,
+            paid.with(
+                feePaymentHash = counted.paymentHashOf(Payee.FEE) ?: order.feePaymentHash,
                 // The settlement result's own sets, never its `payment`'s: check 1 and check 6 are
                 // performed on the settlement path and a `VerifiedPayment` knows nothing of
                 // either, so reading through to it would under-report an order that passed both.
-                paymentChecksPerformed = event.receipts.flatMapTo(LinkedHashSet()) { it.checksPerformed },
+                paymentChecksPerformed = counted.flatMapTo(LinkedHashSet()) { it.checksPerformed },
                 paymentChecksNotPerformedHere =
-                    event.receipts.flatMapTo(LinkedHashSet()) { it.checksNotPerformedHere },
+                    counted.flatMapTo(LinkedHashSet()) { it.checksNotPerformedHere },
             ),
         )
     }

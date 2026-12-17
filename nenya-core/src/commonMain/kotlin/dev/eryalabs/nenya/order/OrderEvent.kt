@@ -695,9 +695,8 @@ public sealed interface OrderEvent {
      * [TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED] when any check that applies to these
      * receipts was performed by nobody — naming which, on
      * [OrderOutcome.Refused.ChecksNotPerformed.missing]. All six checks are performed on the
-     * `Settlement` path (§17 item 6), so that refusal answers a receipt put through a door that
-     * skipped one — a fee receipt put through plain `Settlement.verify`, for instance — and never
-     * a receipt every applicable check was performed on.
+     * `Settlement` path (§17 item 6), so that refusal answers a provider receipt put through a door
+     * that skipped one and never a receipt every applicable check was performed on.
      */
     public class ReceiptsVerified(
 
@@ -707,10 +706,10 @@ public sealed interface OrderEvent {
          *
          * Without the provider's the order stays `awaiting_payment`. The fee recipient's is not
          * waited for (revision `1.18`): offer the provider's alone as soon as it verifies, and give
-         * the fee's to `OrderMachine.recordFeeReceipt`. A surplus one is refused, since §8.6 says a fee
-         * receipt whose expected amount is `0` MUST be rejected and §8.1 says the same of every
-         * fee receipt for an order proposed with no `fee` tag. A receipt naming another order is
-         * refused before any of that ([TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER]).
+         * the fee's to `OrderMachine.recordFeeReceipt`. One offered here is recorded when that
+         * function would record it and left out when it would refuse it, and the order moves either
+         * way. A provider receipt naming another order is refused before anything else is asked
+         * ([TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER]).
          */
         public val receipts: Set<Settlement.Evidenced>,
     ) : Local

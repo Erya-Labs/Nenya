@@ -199,7 +199,9 @@ internal object OrderFixtures {
     )
 
     /**
-     * The refusal [event] produced, asserted to be decision B's and to name exactly [missing].
+     * The refusal recording the fee receipt [receipt] produced, asserted to be decision B's and to name
+     * exactly [missing]. Since revision `1.18` a fee receipt in a set never refuses the set, so the
+     * one incomplete receipt this library can build is asked about where it is refused.
      *
      * A helper because eleven tests now make the same two assertions, and because the type test is
      * the load-bearing half: `assertEquals(PAYMENT_CHECKS_NOT_PERFORMED, reason)` alone would pass
@@ -208,10 +210,10 @@ internal object OrderFixtures {
     fun refusedForChecks(
         machine: OrderMachine,
         order: Order,
-        event: OrderEvent,
+        receipt: Settlement.Evidenced,
         missing: Set<PaymentCheck> = CHECK_SIX_UNPERFORMED,
     ): OrderOutcome.Refused.ChecksNotPerformed {
-        val refused = refusal(machine, order, event)
+        val refused = assertIs<OrderOutcome.Refused>(machine.recordFeeReceipt(order, receipt))
         assertEquals(
             TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED,
             refused.reason,
@@ -407,18 +409,13 @@ internal object OrderFixtures {
         )
 
         // The refusing half of decision B's gate, on the one incomplete shape this library can
-        // still build. The streams match `receipts` below — provider 0, fee 1 — so the two offers
-        // differ in the fee receipt's *door* and in nothing else.
+        // still build. The stream matches the fee's in `receipts` below, so the two differ in the fee
+        // receipt's *door* and in nothing else.
         if (Payee.FEE in required) {
             refusedForChecks(
                 machine,
                 awaitingPayment,
-                OrderEvent.ReceiptsVerified(
-                    setOf(
-                        receipt(Payee.PROVIDER, stream = 0, index = index),
-                        receiptThroughVerify(Payee.FEE, stream = 1, index = index),
-                    ),
-                ),
+                receiptThroughVerify(Payee.FEE, stream = 1, index = index),
             )
         }
 

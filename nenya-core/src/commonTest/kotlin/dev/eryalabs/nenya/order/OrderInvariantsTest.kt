@@ -318,10 +318,10 @@ class OrderInvariantsTest {
      * checks 4 and 5 and takes check 3's payment hash out of that same parse, so the complete
      * receipt set below **advances**. The gate is therefore asserted on the one incomplete shape
      * this library can still build — a fee receipt through plain `Settlement.verify`, which
-     * performs no part of check 6 — and the positive half is what says the refusal is a gate rather
-     * than a wall.
+     * performs no part of check 6, offered to `recordFeeReceipt` — and the positive half is what says
+     * the refusal is a gate rather than a wall.
      *
-     * Both halves are needed and neither is redundant. A gate deleted lets the incomplete set
+     * Both halves are needed and neither is redundant. A gate deleted lets the incomplete receipt
      * through; a gate that refuses unconditionally stops the complete one. Only the pair sees both.
      */
     @JsName("an_order_is_refused_paid_on_incomplete_evidence_and_advances_on_complete")
@@ -332,19 +332,14 @@ class OrderInvariantsTest {
         val refused = OrderFixtures.refusedForChecks(
             machine,
             awaiting,
-            OrderEvent.ReceiptsVerified(
-                setOf(
-                    OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receiptThroughVerify(Payee.FEE, stream = 1),
-                ),
-            ),
+            OrderFixtures.receiptThroughVerify(Payee.FEE, stream = 1),
         )
 
         assertEquals(
             OrderFixtures.CHECK_SIX_UNPERFORMED,
             refused.missing,
             "exactly check 6's three: the fee receipt took the door that performs none of them, " +
-                "and everything else §9.2 asks of either receipt was performed",
+                "and everything else §9.2 asks of it was performed",
         )
         for (performed in listOf(
             PaymentCheck.INVOICE_IDENTITY,
@@ -437,12 +432,7 @@ class OrderInvariantsTest {
         val throughBareVerify = OrderFixtures.refusedForChecks(
             machine,
             orders.getValue(OrderState.AWAITING_PAYMENT),
-            OrderEvent.ReceiptsVerified(
-                setOf(
-                    OrderFixtures.receipt(Payee.PROVIDER, 0),
-                    OrderFixtures.receiptThroughVerify(Payee.FEE, 1),
-                ),
-            ),
+            OrderFixtures.receiptThroughVerify(Payee.FEE, 1),
             missing = Settlement.CHECK_SIX,
         )
         assertTrue(

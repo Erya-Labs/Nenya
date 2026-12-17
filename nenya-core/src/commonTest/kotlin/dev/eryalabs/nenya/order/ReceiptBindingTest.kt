@@ -7,6 +7,7 @@ import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
@@ -138,9 +139,7 @@ class ReceiptBindingTest {
         val refused = OrderFixtures.refusedForChecks(
             machine,
             OrderFixtures.orders().getValue(OrderState.AWAITING_PAYMENT),
-            OrderEvent.ReceiptsVerified(
-                setOf(OrderFixtures.receipt(Payee.PROVIDER, stream = 0), throughVerify),
-            ),
+            throughVerify,
             missing = CHECK_SIX,
         )
 
@@ -206,10 +205,12 @@ class ReceiptBindingTest {
     }
 
     /**
-     * Mixed sets too: one receipt for this order and one for another is refused on the stranger.
+     * Mixed sets too: one provider receipt for this order and one for another is refused on the
+     * stranger.
      *
      * `any` and not `all` is the rule, and the difference is the whole of it — a comparison
-     * written the other way would let a set through as long as one member belonged here.
+     * written the other way would let a set through as long as one member belonged here. A **fee**
+     * receipt for another order does not refuse the set: see `FeeReceiptRecordTest`.
      */
     @JsName("a_receipt_set_carrying_one_receipt_from_another_order_is_refused")
     @Test
@@ -217,7 +218,7 @@ class ReceiptBindingTest {
         val mine = OrderFixtures.orders().getValue(OrderState.AWAITING_PAYMENT)
         val mixed = setOf(
             OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-            OrderFixtures.receipt(Payee.FEE, stream = 1, index = OrderFixtures.OTHER_ORDER_INDEX),
+            OrderFixtures.receipt(Payee.PROVIDER, stream = 1, index = OrderFixtures.OTHER_ORDER_INDEX),
         )
 
         val refusal = OrderFixtures.refusal(machine, mine, OrderEvent.ReceiptsVerified(mixed))
@@ -230,7 +231,7 @@ class ReceiptBindingTest {
     /**
      * §8.3 and §8.6, with the payee read off the receipt rather than taken from a caller: a
      * `kind:17` carrying `["payee", "fee", …]` offered to an order that owes no fee is refused as
-     * a receipt for a payee no payment is owed to.
+     * a receipt for a payee no payment is owed to, and does not stand in for the provider's.
      *
      * The predecessor of this shape was a caller-chosen `Payee` argument, where the same bytes
      * could be presented as either role. Here the role comes from the tag the buyer signed over
@@ -252,15 +253,12 @@ class ReceiptBindingTest {
         val feeReceipt = OrderFixtures.receiptThroughVerify(Payee.FEE, stream = 1)
         assertEquals(Payee.FEE, feeReceipt.payee, "the role came from the `payee` tag")
 
-        val refusal = OrderFixtures.refusal(
-            machine,
-            zeroFee,
-            OrderEvent.ReceiptsVerified(
-                setOf(OrderFixtures.receipt(Payee.PROVIDER, stream = 0), feeReceipt),
-            ),
-        )
-
+        val refusal = assertIs<OrderOutcome.Refused>(machine.recordFeeReceipt(zeroFee, feeReceipt))
         assertEquals(TransitionRejection.RECEIPT_NOT_REQUIRED, refusal.reason)
+        assertEquals(
+            TransitionRejection.RECEIPTS_INCOMPLETE,
+            OrderFixtures.refusal(machine, zeroFee, OrderEvent.ReceiptsVerified(setOf(feeReceipt))).reason,
+        )
     }
 
     // ---------------------------------------------------------------- §12 item 11
