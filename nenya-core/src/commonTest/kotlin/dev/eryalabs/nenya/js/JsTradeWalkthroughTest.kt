@@ -634,6 +634,49 @@ class JsTradeWalkthroughTest {
     }
 
     /**
+     * A fee bill that was paid does not give way: the order passed to the call has its receipt. The control
+     * leaves the order out, and the same fee bill is dropped.
+     */
+    @Test
+    @JsName("a_fee_bill_whose_receipt_is_on_the_order_does_not_give_way")
+    fun `a fee bill whose receipt is on the order does not give way`() {
+        val trade = Trade()
+        val receipt = trade.feeReceiptCheck(trade.feeReceipt(), trade.awaitingPayment)
+        val settlement = receipt.settlement ?: fail("the fee's receipt must verify: ${receipt.reason}")
+        val feePaid = trade.stepped(recordFeeReceipt(trade.awaitingPayment, settlement))
+        val sameHash = trade.send(
+            buildPaymentRequest(
+                trade.providerEnvelope(),
+                trade.orderIdHex,
+                Payee.PROVIDER.token,
+                trade.invoice(Trade.FEE_PREIMAGE, OrderFixtures.TERMS.split.price),
+            ),
+            trade.provider,
+            trade.buyer,
+        )
+        for (order in listOf(feePaid, null)) {
+            // A store that lost the provider's bill and holds only the fee's.
+            val store = JsFlowFixtures.CrossedStore()
+            fun accept(request: Delivered?) = acceptPaymentRequest(
+                request?.toRecipient ?: fail("the fee recipient sent a request"),
+                trade.proposal.toSelf,
+                trade.acceptance.toRecipient,
+                trade.provider.key,
+                store.seam,
+                trade.environment,
+                arrayOf(trade.proposalSighting, trade.acceptanceSighting),
+                order,
+            )
+
+            assertTrue(accept(trade.feeRequest).ok)
+            val provider = accept(sameHash)
+            assertEquals(order == null, provider.ok)
+            assertEquals(order == null, store.find(trade.orderIdHex, Payee.FEE.token) == null)
+            if (order != null) assertEquals(SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE.name, provider.reason)
+        }
+    }
+
+    /**
      * The provider made its invoice, so it holds the preimage and writes the buyer's receipt itself,
      * for a payment that never happened. With the buyer's key named, [verifySettlement] refuses it on
      * both sides; without it the receipt evidences, and then the order and the release each refuse it.

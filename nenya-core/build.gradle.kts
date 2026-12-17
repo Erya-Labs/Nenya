@@ -230,7 +230,7 @@ tasks.named<Test>("jvmTest") {
 //
 // Two floors, because the two kinds of test task run different suites:
 //   - JVM Test tasks (jvmTest) run commonTest AND jvmTest: floor `nenya.minTests`.
-//   - Kotlin/JS test tasks (jsNodeTest) run commonTest only, and are NOT Gradle `Test`
+//   - Kotlin/JS test tasks (jsNodeTest) run commonTest AND jsTest, and are NOT Gradle `Test`
 //     tasks (KotlinJsTest extends AbstractTestTask), so the JVM floor never reached
 //     them: floor `nenya.minJsTests`. Neither runs in the loop gate.
 // ---------------------------------------------------------------------------------
