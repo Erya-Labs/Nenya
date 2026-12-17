@@ -262,6 +262,24 @@ class IntegrationGuideTest {
             )
         }
 
+        /** The steps of each side that show the user what an order costs (§8.1). */
+        val TOTAL_SHOWN: Map<String, List<Int>> = mapOf(BUYER_HEADING to listOf(2, 3, 4), PROVIDER_HEADING to listOf(2))
+
+        /**
+         * Fails unless each step that reads a listing or a public bid also calls `verifySignedEvent`, since
+         * neither reader looks at the signature, and each step of [TOTAL_SHOWN] names `totalMsat`.
+         */
+        fun assertSignatureAndTotalNamed(text: String) {
+            for ((heading, showing) in TOTAL_SHOWN) {
+                val steps = tradeSteps(text, heading)
+                val unsigned = steps.filter { "decodeListing" in it.calls || "decodeBid" in it.calls }
+                    .filter { "verifySignedEvent" !in it.calls }
+                assertEquals(emptyList(), unsigned.map { it.number }, "`$heading`: steps that check no signature")
+                val silent = steps.filter { it.number in showing && "totalMsat" !in codeSpans(it.prose) }
+                assertEquals(emptyList(), silent.map { it.number }, "`$heading`: steps that name no `totalMsat`")
+            }
+        }
+
         /**
          * T74: the entry points each buyer step must call so that a page retypes nothing a library door
          * gives — step 4 opens the order from the proposal, step 7 takes §8.4's proposal and acceptance
@@ -893,6 +911,19 @@ class IntegrationGuideTest {
         assertNotEquals(guide, dropped, "step 9 names `RELEASE_ORDER_NOT_PAID`")
         assertTokensAreConstants(dropped)
         assertFailsWith<AssertionError> { assertBuyerStepsNameRefusals(tradeSteps(dropped, BUYER_HEADING)) }
+    }
+
+    /** The controls drop the signature check from every step, and the total from each place that shows it. */
+    @Test
+    fun `the steps that read a listing or a bid check its signature and show the total`() {
+        assertSignatureAndTotalNamed(guide)
+        for ((heading, showing) in TOTAL_SHOWN) {
+            assertFailsWith<AssertionError> {
+                assertSignatureAndTotalNamed(withoutCallEverywhere(guide, heading, "verifySignedEvent"))
+            }
+            assertTrue(showing.isNotEmpty())
+            assertFailsWith<AssertionError> { assertSignatureAndTotalNamed(withoutInSection(guide, heading, "`totalMsat`")) }
+        }
     }
 
     /**

@@ -141,6 +141,10 @@ provider's request when both invoices have one payment hash (§8.6). Without `re
 request is refused instead, and the order cannot be paid. Keep the records out of anything
 unencrypted: an order id is private (§12).
 
+The store knows an order by its id alone, whether your user bought or sold there. Two orders with one id
+would share one record, so a proposal under an id that is already in use is refused (§7.4). Step 2 of
+[The provider's side](#the-providers-side) says how.
+
 ### Messages you have counted
 
 The library keeps no messages. Your client does, and once it has counted one it has to go on counting
@@ -288,6 +292,10 @@ These rules come from decision **P**:
     `settlement.buyerChecked` is false when the call was not told the buyer's key, so nobody compared
     it with the key that sealed the receipt. An order that knows no buyer refuses such a settlement
     with `RECEIPT_SENDER_NOT_CHECKED`. Never treat a payment as made on `ok` alone;
+  - `decodeListing` and `decodeBid` — `notPerformedHere` names `BIP340_VERIFICATION`: the event reads
+    well, and nobody has checked yet that its author signed it. `verifySignedEvent` does that;
+  - `buildAgreementAgainst` — `checksNotPerformedHere` names `PRICE` when the proposal's price is not the
+    offer's own, and always on a request. Compare the price yourself before you send the acceptance;
   - `stepOrder` — the order it answers, and that order's `state`;
   - `verifySignedEvent`, `checkStatement` and `decodeReview` — `verified`. An answer whose `kind` is
     `not_checked` is `ok` and verified nothing;
@@ -356,33 +364,41 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    builds a request with `buildListingRequest`. Sign it and publish it.
 
    Calls: `buildListingOffer`, `buildListingRequest`.
-2. **Read the board** (§5.5, §5.6). Decode each event with `decodeListing`. Relays OR a multi-value
+2. **Read the board** (§5.5, §5.6). Check each event with `verifySignedEvent` and read it with
+   `decodeListing`. A relay can serve a listing that its author never wrote, and `decodeListing` does not
+   look at the signature, so drop every event that is not `verified`. Relays OR a multi-value
    filter, so re-check each result with `matchesBoard`. Before acting on a listing, ask
-   `listingActivity` or `checkDeadlines`.
+   `listingActivity` or `checkDeadlines`. Show `totalMsat`, which is what the buyer pays, with the price
+   and the fee that make it up.
 
-   Calls: `decodeListing`, `matchesBoard`, `listingActivity`, `checkDeadlines`.
+   Calls: `verifySignedEvent`, `decodeListing`, `matchesBoard`, `listingActivity`, `checkDeadlines`.
 3. **Bid** (§6), where the listing invites it: `buildBid` for a public bid, or `buildPrivateBid`
-   sealed to the listing's author. Read public bids with `decodeBid`, and open private bids and
-   read them with `decodePrivateBid`. A bid creates no obligation and moves no order, but a `fee` tag
-   on it binds the bidder (§8.4).
+   sealed to the listing's author. Check each public bid with `verifySignedEvent` and read it with
+   `decodeBid`, as in step 2: a bid that nobody signed can name any bidder, and a fee for whoever wrote
+   it. Open private bids and read them with `decodePrivateBid`. A bid creates no obligation and moves no
+   order, but a `fee` tag on it binds the bidder (§8.4). Show each bid's `totalMsat` and its fee, and
+   compare bids by the total: a fee can make the bid with the lower price the dearer one.
 
-   Calls: `buildBid`, `buildPrivateBid`, `seal`, `decodeBid`, `open`, `decodePrivateBid`.
+   Calls: `buildBid`, `buildPrivateBid`, `seal`, `verifySignedEvent`, `decodeBid`, `open`, `decodePrivateBid`.
 4. **Propose** (§7.5). The buyer draws a new order id — 32 bytes from a secure random source, as
    64 hex characters (§7.4) — builds the proposal with `buildProposalAgainst`, then seals and sends
    it. If the buyer chose a public bid, build it with `buildProposalForBid` instead: it copies the
    bid's price, `fee`, fee recipient and `deliver_by`, so do not type them again. It is refused unless
    the buyer sends it to the provider — on a request, the request's author to the bidder; on an
    offer, the bidder to the offer's author. Its `acceptBy` is the proposal's `expiration`, and must
-   be before the bid's `deliver_by`; once the clock has reached either, nothing is built. Either call
+   be before the bid's `deliver_by`; once the clock has reached either, nothing is built.
+   `buildProposalAgainst` too builds nothing once the `deliver_by` in your terms has passed
+   (`DELIVERY_PASSED`): nobody can deliver such an order in time. Either call
    also builds nothing when the fee recipient is the buyer's own key, the envelope's author
    (`FEE_RECIPIENT_IS_BUYER`): §8.1 says the buyer is never its own fee recipient. For a bid, that is
    the fee recipient the bid names.
 
    Before publishing the proposal, open the `toSelf` copy of it that `seal` answered and read it with
-   `decodeProposal`. When its `feeConfirmationRequired` is true, the fee is above §8.1's line: show the
-   user `feeBasisPoints`, `feeMsat` and `totalMsat`, and publish nothing until they confirm. That
+   `decodeProposal`. Always show the user `totalMsat`, and for every fee `feeBasisPoints`, `feeMsat` and
+   `feeRecipient`, however small the fee is. When `feeConfirmationRequired` is true, the fee is above
+   §8.1's line: publish nothing until the user confirms it. That
    value is an answer, not a refusal: nothing in this library checks that you asked. The listing and
-   the bid carry `feeConfirmationRequired` too, so you can warn the user before building.
+   the bid carry `feeConfirmationRequired` and `totalMsat` too, so you can show both before building.
 
    Ask the same decoded proposal `feeRecipientIsProvider`, with the provider's key as you know it
    from the listing or the bid. When it is true, the provider is also the fee recipient. §8.1 allows
@@ -401,8 +417,9 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    one naming another fee recipient, even under the same order id. Always hand back the copy you kept.
 
    Calls: `buildProposalAgainst`, `buildProposalForBid`, `seal`, `open`, `openOrderFromProposal`, `decodeProposal`.
-5. **Accept** (§7.6). The provider opens the proposal, reads it with `decodeProposal`, and, when its
-   `feeConfirmationRequired` is true, gets the user's confirmation of the fee first, as
+5. **Accept** (§7.6). The provider opens the proposal and reads it with `decodeProposal`. It checks the
+   order id and the price, shows the user the fee and the total, and gets a confirmation when
+   `feeConfirmationRequired` is true, as
    [The provider's side](#the-providers-side) says. It then builds the acceptance with
    `buildAgreementAgainst`, then seals and sends it. The buyer opens it, can ask
    `checkAcceptance` whether it is an acceptance or a counter-proposal, and steps the order with
@@ -609,24 +626,40 @@ proposal, and its own acceptance, commitment and payment request. `open` answers
 own messages from their `toSelf` copies. Keep each one.
 
 1. **Post or bid** (§5, §6). Post an offer with `buildListingOffer`, sign it and publish it. Or read
-   the requests on the board with `decodeListing`, re-check each with `matchesBoard`, ask
-   `checkDeadlines` before acting on one, and bid: `buildBid` for a public bid, or `buildPrivateBid`
-   sealed to the request's author.
+   the requests on the board: check each event with `verifySignedEvent`, read it with `decodeListing`,
+   re-check it with `matchesBoard`, ask `checkDeadlines` before acting on one, and bid: `buildBid` for a
+   public bid, or `buildPrivateBid` sealed to the request's author. Keep the price of each bid: step 2
+   compares an order with it.
 
-   Calls: `buildListingOffer`, `decodeListing`, `matchesBoard`, `checkDeadlines`, `buildBid`, `buildPrivateBid`, `seal`.
+   Calls: `buildListingOffer`, `verifySignedEvent`, `decodeListing`, `matchesBoard`, `checkDeadlines`, `buildBid`, `buildPrivateBid`, `seal`.
 2. **Open and answer a proposal** (§7.5, §7.6). Open the buyer's proposal and read its terms with
-   `decodeProposal`, and keep its `terms`: step 5 checks the buyer's receipt against them. When its
-   `feeConfirmationRequired` is true, the fee is above §8.1's line: before building the acceptance,
-   show the user `feeBasisPoints`, `feeMsat` and `totalMsat` and build nothing until they confirm.
+   `decodeProposal`, and keep its `terms`: step 5 checks the buyer's receipt against them. The library
+   holds neither your user's orders nor the prices your user agreed to, so two checks are yours:
+
+   - **The order id.** It belongs to the first proposal that used it (§7.4). Keep a record of every order
+     of your user by its id, bought and sold, and keep it when the order has ended. Refuse a proposal
+     under an id that another order has, whoever sent it, and let it replace nothing. A proposal with the
+     same `idHex` is the same message again, and not a second one.
+   - **The price.** `priceMsat` is what the buyer wrote, and can be `0`. Compare it with the price your
+     user asks for: the offer's, the one in the bid your user made on the request, or the one in a
+     counter-offer that your user agreed to. Do not accept another price, unless your user saw that price
+     and agreed to it. `buildAgreementAgainst` refuses no price, and compares it with an offer's only:
+     `checksNotPerformedHere` on its answer names `PRICE` when the two differ, and always on a request.
+
+   Show the user `totalMsat`, and for every fee `feeBasisPoints`, `feeMsat` and `feeRecipient`. When
+   `feeConfirmationRequired` is true, the fee is above §8.1's line: build no acceptance until the user
+   confirms it.
    Nothing in this library checks that you asked. Ask the decoded proposal `feeRecipientIsProvider`
    with your own key, too. When it is true, the proposal names you as the fee recipient: tell the
    user so before building the acceptance, because §8.1 allows that only where the provider really
    acts as an agent. It is a warning, not a refusal, and nothing checks that you told them. To accept, build the acceptance with `buildAgreementAgainst`, giving it the
    listing the proposal is for. It is refused, and builds nothing, when the proposal is for another
-   listing, when the listing has expired, or when the clock has reached the proposal's own
-   `expiration`, which is the deadline for accepting it. Where either carries a deadline and your
-   clock gives no reading, it is refused too. Seal and send the acceptance, then open its `toSelf`
-   copy.
+   listing, when the listing is a request and somebody other than its author ordered on it (§7.5), when
+   the listing has expired, when the clock has reached the proposal's own `deliver_by`
+   (`DELIVERY_PASSED`), or when it has reached the proposal's own
+   `expiration`, which is the deadline for accepting it (`PROPOSAL_EXPIRED`). Where one of them carries a
+   deadline and your clock gives no reading, it is refused too. Seal and send the acceptance, then open
+   its `toSelf` copy.
 
    Calls: `open`, `decodeProposal`, `buildAgreementAgainst`, `seal`.
 3. **Commit to the deliverable** (§10.1). Encrypt the file (§10.2) and build the commitment with
@@ -634,12 +667,21 @@ own messages from their `toSelf` copies. Keep each one.
    copy: step 6 builds the release from that copy.
 
    Calls: `buildCommitment`, `seal`, `open`.
-4. **Request payment and keep the request** (§8.6). Build a payment request for your own invoice with
+4. **Request payment and keep the request** (§8.6). Keep the invoice that you make for the order with
+   the order's record. Before you send a payment request, ask the store's `find` for the order id and
+   `provider`. When it answers a request with another `invoice`, somebody else's bill is stored under your
+   order id. Stop the order for good: send no payment request, and release nothing. When the `invoice` is
+   the order's own, the order has its bill, and a second one is refused. Otherwise build a payment request
+   for the invoice with
    `buildPaymentRequest`, payee `provider`, for exactly the price. Seal and send it, then open its
    `toSelf` copy and accept it into your own store with `acceptPaymentRequest`, giving it the
-   proposal, your acceptance and your own key as the provider. Without that stored request, step 5
-   has nothing to check the buyer's receipt against, and the receipt is refused. `acceptPaymentRequest`
+   proposal, your acceptance and your own key as the provider. `acceptPaymentRequest`
    reads your clock, and refuses with `CLOCK_UNAVAILABLE` if it has none.
+
+   Step 5 checks a receipt against the request that is in the store, whoever sealed it. With none there,
+   every receipt is refused `NO_STORED_REQUEST`. When your own was refused `REQUEST_ALREADY_STORED`, a
+   receipt for the one that is there passes step 5, although nobody paid yours. So ask `find` again before
+   you release, and stop the order when it answers another `invoice` than the order's own.
 
    Calls: `buildPaymentRequest`, `seal`, `open`, `acceptPaymentRequest`.
 5. **Check the buyer's receipt** (§9.2). When the buyer's receipt for your invoice arrives, open it
@@ -657,10 +699,13 @@ own messages from their `toSelf` copies. Keep each one.
    copies the order and the commitment's values, so do not type them again. It is refused, and builds
    nothing, unless the settlement is evidenced, is the provider's payment, and is for the commitment's
    order, unless the commitment was sealed by the author you are building as, and unless the receipt
-   was sealed by a key the release is addressed to, which is the buyer's. The fee invoice and
+   was sealed by a key the release is addressed to, which is the buyer's. It is refused
+   `RELEASE_REQUEST_NOT_OWN` when the payment request that was paid is not one you sealed yourself: the
+   writer of a bill knows its preimage without anybody paying it (§9.2). The fee invoice and
    the fee receipt pass only between the buyer and the fee recipient. This call does not ask for them,
    and the release does not wait for the fee. A free order, with a price of `0`, has no payment to check, and `buildReleaseAfterPayment`
-   refuses it: build its release with `buildRelease` instead, skipping steps 4 and 5. Seal and send the
+   refuses it: build its release with `buildRelease` instead, skipping steps 4 and 5. Do this only for an
+   order whose price your user set to `0`, as step 2 checks. Seal and send the
    release.
 
    Calls: `buildReleaseAfterPayment`, `buildRelease`, `seal`.
@@ -671,6 +716,62 @@ you sealed like any other message; read it with `decodeStatusUpdate`. An order m
 reads `cancelled` even when you were paid, so do not show that as unpaid. A cancel changes nothing
 `buildReleaseAfterPayment` checks. If the buyer proposes a
 new order, it needs a new file key (§10.2), a new commitment and a new invoice.
+
+The following three functions are the checks of steps 2 and 4 to 6, in the order in which a provider's
+client calls them. Each one answers what there is to seal and send, or why there is nothing:
+
+```js
+// `client` stands for your own code. `environment` and `store` are the ones of "What your client
+// supplies". `envelopeTo(pubkey)` answers a JsRumorEnvelope with the user's key, the
+// current time and that one `p` key.
+// `orders` is a Map from order id to your record of that order, for every order of the user, bought or
+// sold. Nothing is ever taken out of it. An order that the user places goes in before its proposal is
+// sent, as { bought: true }. On disk, a record holds gift wraps in place of the opened messages.
+const refused = (reason) => ({ ok: false, reason });
+
+// Step 2. `rumor` is the opened proposal. `askedMsat` is the price that the user asks for, as a string:
+// the offer's, or the one in the user's bid on the request. Put the opened `toSelf` copy of the answer
+// into the order's record as `acceptance`, and that of the commitment of step 3 as `commitment`.
+function answerProposal(rumor, listing, askedMsat, client) {
+  const { proposal, reason } = decodeProposal(rumor);
+  if (!proposal) return refused(reason);
+  const order = client.orders.get(proposal.orderIdHex) ?? { proposalIdHex: rumor.idHex, proposal: rumor };
+  if (order.proposalIdHex !== rumor.idHex) return refused("ORDER_ID_IN_USE"); // in either role
+  client.orders.set(proposal.orderIdHex, order);
+  if (order.acceptance) return refused("ALREADY_ACCEPTED");
+  if (proposal.priceMsat !== askedMsat) return refused("ANOTHER_PRICE"); // "0" is one, too
+  return buildAgreementAgainst(listing, client.environment, client.envelopeTo(proposal.buyer), rumor);
+}
+
+// Step 4, before anything is sent. `invoice` is the user's own, for exactly the price.
+function billOrder(orderIdHex, invoice, client) {
+  const order = client.orders.get(orderIdHex);
+  if (!order?.commitment) return refused("NOTHING_COMMITTED");
+  const stored = client.store.find(orderIdHex, "provider");
+  if (stored && stored.invoice !== order.invoice) order.stopped = true; // not this order's bill
+  if (order.stopped) return refused("ORDER_STOPPED");
+  if (order.invoice) return refused("ALREADY_BILLED");
+  const { buyer } = decodeProposal(order.proposal).proposal;
+  const built = buildPaymentRequest(client.envelopeTo(buyer), orderIdHex, "provider", invoice);
+  if (built.ok) order.invoice = invoice;
+  return built;
+}
+
+// Steps 5 and 6. `rumor` is the opened receipt. `key` and `nonce` are those the file was encrypted with.
+function releaseOrder(rumor, key, nonce, client) {
+  const order = client.orders.get(rumor.orderIdHex);
+  if (!order?.invoice || order.stopped) return refused("NOTHING_TO_RELEASE");
+  if (client.store.find(rumor.orderIdHex, "provider")?.invoice !== order.invoice) return refused("ANOTHER_BILL");
+  const { terms, buyer } = decodeProposal(order.proposal).proposal;
+  const { settlement, reason } = verifySettlement(rumor, client.store, terms, buyer);
+  if (!settlement?.evidenced) return refused(reason ?? "NOT_EVIDENCED");
+  return buildReleaseAfterPayment(client.envelopeTo(buyer), order.commitment, settlement, key, nonce);
+}
+```
+
+`answerProposal` can be called again with the same proposal, for example with the price in it as
+`askedMsat` once the user has seen that price and agreed to it. Between `billOrder` and `releaseOrder`,
+accept the opened `toSelf` copy of the payment request into the store, as step 4 says.
 
 ---
 
@@ -907,13 +1008,13 @@ Every function the JavaScript build exports, each listed once. The parameters an
 - `matchesBoard` — whether a decoded listing meets every condition of a board query (§5.5).
 - `buildChat` — builds a chat rumor, `kind:14` (§7.4).
 - `buildProposal` — builds an order proposal rumor, `kind:16` `type=1`, from a coordinate (§7.5).
-- `buildProposalAgainst` — the same, against a decoded listing, refused if the listing has expired (§5.6).
+- `buildProposalAgainst` — the same, against a decoded listing, refused if the listing has expired (§5.6) or the order's `deliver_by` has passed (§7.5).
 - `buildProposalForBid` — the same, from the decoded public bid the buyer chose, with the bid's terms copied (§6, §7.5).
 - `buildAgreementAgainst` — builds the provider's acceptance of a proposal against a decoded listing (§7.6).
 - `buildStatusUpdate` — builds a status update rumor, `kind:16` `type=3` (§11.1).
 - `buildCommitment` — builds a delivery commitment rumor, `kind:16` `type=5` (§10.1).
 - `buildRelease` — builds the deliverable release rumor, `kind:15` (§10.3).
-- `buildReleaseAfterPayment` — the same, from the provider's own commitment, refused unless the provider's own payment was evidenced (§10.3).
+- `buildReleaseAfterPayment` — the same, from the provider's own commitment, refused unless the payment of a request the provider sealed itself was evidenced (§9.2, §10.3).
 - `buildPrivateBid` — builds a private bid rumor, `kind:16` `type=6` (§6.1).
 - `buildPaymentRequest` — builds a payment request rumor, `kind:16` `type=2` (§8.6).
 - `buildReceipt` — builds a payment receipt rumor, `kind:17` (§9).
