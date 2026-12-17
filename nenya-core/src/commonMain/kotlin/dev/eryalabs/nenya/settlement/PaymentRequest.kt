@@ -210,9 +210,9 @@ internal object SettlementTags {
  *   is where that comparison is made, and it takes both.
  * - **§8.5 is not performed here either, and MUST NOT be.** "Fees settle only at settlement" makes
  *   the state a precondition of a fee **payment**, not of a fee payment **request**: §8.5 says in
- *   as many words that a rule refusing this message while the order is still `committed` would make
- *   `awaiting_payment` unreachable for every fee-bearing order. The precondition bites on the
- *   `kind:17`, in `Settlement.verifyFeeReceipt`.
+ *   as many words that this message is accepted while the order is `committed`: a rule refusing it
+ *   there would make `awaiting_payment` unreachable for every fee-bearing order. The precondition
+ *   bites on the `kind:17`, in `Settlement.verifyFeeReceipt`.
  *
  * Pure computation: no clock, no randomness, no I/O. The clock is read one step later, by
  * [AcceptedPaymentRequest.accept], which is where §17 item 6's second value comes from.

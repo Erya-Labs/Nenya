@@ -44,7 +44,7 @@ import kotlin.test.fail
  * The proposal, the acceptance, the fee `type=2`, the fee receipt and the order all come from
  * `OrderFixtures` at its own 250 bps, so the bid is the one message whose term can differ. A bid at
  * 251 bps naming the same fee recipient therefore diverges in exactly §8.1's basis points, and §8.4
- * says such a divergence "MUST abort the order". Each refusal is shown to be the bid point's by the
+ * says such a message "MUST be rejected". Each refusal is shown to be the bid point's by the
  * identical call without the bid sighting, which accepts.
  *
  * ### Each crossed answer equals the Kotlin one
@@ -78,7 +78,7 @@ class JsBidFeePointMoneyPathTest {
         assertTrue(feeReceiptBothWays("the fee receipt with no bid", null).ok)
     }
 
-    /** §8.4's "MUST abort": a bid one basis point off refuses the fee request and the fee receipt. */
+    /** §8.4's "MUST be rejected": a bid one basis point off refuses the fee request and the fee receipt. */
     @Test
     @JsName("a_bid_one_basis_point_off_refuses_the_fee_request_and_the_fee_receipt")
     fun `a bid one basis point off refuses the fee request and the fee receipt`() {

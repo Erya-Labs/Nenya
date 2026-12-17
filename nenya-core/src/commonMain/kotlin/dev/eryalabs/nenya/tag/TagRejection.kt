@@ -131,7 +131,7 @@ public enum class TagRejection {
      *
      * §8.1's absence is written by emitting **no** `fee` tag; a stated `["fee", "0"]` is a
      * different thing — a signed statement that no fee applies — and §8.4 requires the pair be
-     * reproduced byte-identically at four separate points, aborting the order on any divergence.
+     * reproduced byte-identically at four separate points, rejecting a message that diverges.
      * So "write the absent term" is a caller error with one right answer, and answering it with
      * the stated-zero tag would put a term on the wire the proposer never signed.
      */

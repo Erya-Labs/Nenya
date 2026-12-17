@@ -259,7 +259,7 @@ public class FeeTermSighting internal constructor(
          * "A bid that carried a `fee` tag binds the bidder to that term (§6, §6.1)." A bid
          * carrying none gives a sighting whose [term] is `null`, and that is §8.4's MUST NOT and
          * not a missing operand: [FeeTermAgreement.across] drops it rather than comparing it, so a
-         * fee-less bid never aborts an order whose proposal states a fee.
+         * fee-less bid is no divergence from a proposal that states a fee.
          */
         public fun onBid(bid: Bid): FeeTermSighting =
             FeeTermSighting(FeeTermPoint.BID, feeTag(bid.encode()))
@@ -344,8 +344,8 @@ public class FeeTermSighting internal constructor(
  *
  * ### Why this is a type and never a `Boolean`
  *
- * §8.4: "Any divergence at any point MUST abort the order and MUST be surfaced to the user as a
- * terms mismatch, not as a transient error. An implementation MUST NOT 'take the newest', 'take
+ * §8.4: a message that diverges is rejected, and the divergence "MUST be surfaced to the user as a
+ * terms mismatch, not as a transient error". An implementation "MUST NOT 'take the newest', 'take
  * the smaller', or renegotiate silently." A caller told `false` cannot tell the user *which* point
  * diverged and *which* half of the pair did, which is the difference between "your counterparty
  * re-quoted the fee" and "somebody substituted themselves for the fee recipient" — and a caller
@@ -413,8 +413,8 @@ public sealed interface FeeTermAgreement {
     }
 
     /**
-     * §8.4 violated at [point]: the order MUST be aborted and the user told it is a **terms
-     * mismatch** rather than a transient error.
+     * §8.4 violated at [point]: the message MUST be rejected, the order stays as it is, and the user
+     * is told it is a **terms mismatch** rather than a transient error.
      */
     public sealed interface Diverged : FeeTermAgreement {
 
@@ -441,7 +441,7 @@ public sealed interface FeeTermAgreement {
          * match." So a sighting at an optional point whose tag is absent is **dropped** rather
          * than treated as a divergence from a proposal that carried one, and §9.2's own worked
          * `kind:17` is the example: it is a provider receipt and "correctly carries no `fee` tag",
-         * so a checker that compared it would abort an order over the document's own example.
+         * so a checker that compared it would refuse the document's own example.
          *
          * That is the over-strict direction, and it is the one that looks correct: it fails
          * *closed*, it breaks only conformant peers, and every test written from the REQUIRED

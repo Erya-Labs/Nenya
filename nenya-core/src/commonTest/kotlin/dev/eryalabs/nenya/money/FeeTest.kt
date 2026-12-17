@@ -248,7 +248,7 @@ abstract class PortableFeeTest {
     @Test
     fun `a split derives its fee from its own terms and cannot be told otherwise`() {
         // FeeSplit takes (price, term) and computes the fee; there is no constructor that
-        // accepts a fee. §8.4 aborts an order over a fee term that diverges from the signed
+        // accepts a fee. §8.4 rejects a message whose fee term diverges from the signed
         // one, and the same divergence inside a single split is not worth making possible.
         val price = Msat.ofSat(50_000L)
         val term = FeeTerm.of(250)

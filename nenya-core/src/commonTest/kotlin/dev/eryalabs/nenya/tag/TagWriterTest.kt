@@ -79,7 +79,7 @@ class TagWriterTest {
             TagWriter.fee(FeeTerm.of(0)),
             "…while the stated zero is written, and the two must never produce the same bytes: " +
                 "§8.4 requires the (bps, recipient) pair be reproduced byte-identically at four " +
-                "points and aborts the order on any divergence",
+                "points and rejects a message on any divergence",
         )
     }
 

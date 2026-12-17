@@ -177,7 +177,7 @@ internal object JsBoundaryFixtures {
      * The price comes off `split.price` and the fee off `split.term`, which are §8.3's *inputs*; the
      * fee and the total are derived by `OrderTerms.of` on the far side, exactly as they are on this
      * one. A boundary that carried the total would let a caller state a split disagreeing with its
-     * own terms, which is the shape §8.4 aborts an order over.
+     * own terms, which is the shape §8.4 rejects a message over.
      */
     fun crossed(terms: OrderTerms): JsOrderTerms = JsOrderTerms(
         priceMsat = decimal(terms.split.price.millisatoshis),

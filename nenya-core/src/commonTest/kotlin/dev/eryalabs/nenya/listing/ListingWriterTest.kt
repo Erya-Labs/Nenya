@@ -674,7 +674,7 @@ class ListingWriterTest {
      *
      * A writer that emitted the stated form for both — or neither for both — would put a term on the
      * wire the proposer never signed, and §8.4 requires that pair be reproduced byte-identically at
-     * four separate points and aborts the order on any divergence.
+     * four separate points and rejects a message on any divergence.
      */
     @JsName("a_stated_zero_fee_and_an_absent_fee_term_are_different_events")
     @Test

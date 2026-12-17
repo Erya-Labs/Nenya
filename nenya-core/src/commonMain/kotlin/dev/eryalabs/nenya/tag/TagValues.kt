@@ -286,7 +286,7 @@ public object TagWriter {
      * `["fee", "0"]` that §8.1 says a proposal SHOULD carry "so that the absence of a fee is
      * itself a signed statement". Emitting the stated form for an absent term would put a term on
      * the wire the proposer never signed — and §8.4 requires that pair be reproduced
-     * byte-identically at four separate points and aborts the order on any divergence. So an
+     * byte-identically at four separate points and rejects a message that diverges. So an
      * absent term is written by emitting no `fee` tag; asking for one is a caller error.
      *
      * @throws TagException [TagRejection.ABSENT_FEE_TERM] for [FeeTerm.Absent], or

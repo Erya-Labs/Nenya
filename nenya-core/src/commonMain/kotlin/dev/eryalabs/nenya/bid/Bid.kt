@@ -181,9 +181,8 @@ public class Bid internal constructor(
     /**
      * §8.1's `fee` term, optional on a bid (§6).
      *
-     * §6: "A bid MAY carry `fee`. If it does, that fee term is the one the bidder is willing to
-     * transact under, and any later divergence MUST abort the order (§8.4)." [FeeTerm.Absent] and a
-     * stated `["fee", "0"]` are different values here as everywhere else (§8.1).
+     * §6: "A bid MAY carry `fee`. A later message that diverges from it MUST be rejected (§8.4)."
+     * [FeeTerm.Absent] and a stated `["fee", "0"]` are different values here as everywhere else (§8.1).
      *
      * Nothing in the range `0..10000` is refused for being large. §8.1 forbids that on read and
      * requires a client's own lower limit to surface as its own named local-policy condition, which

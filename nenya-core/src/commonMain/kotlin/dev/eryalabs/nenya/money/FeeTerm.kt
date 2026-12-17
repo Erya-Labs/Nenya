@@ -219,7 +219,7 @@ public class FeeSplit internal constructor(
      * `floor(price_msat × bps / 10000)` (§8.3). Never greater than [price].
      *
      * Derived from [price] and [term] rather than passed in. A split whose fee disagreed
-     * with its own signed terms is the exact shape §8.4 aborts an order over, and deriving
+     * with its own signed terms is the exact shape §8.4 rejects a message over, and deriving
      * it here makes that disagreement unrepresentable rather than merely unreachable.
      */
     public val fee: Msat = term.feeOn(price)
