@@ -145,11 +145,16 @@ unencrypted: an order id is private (§12).
 
 The library keeps no messages. Your client does, and once it has counted one it has to go on counting
 it (§7.1). The sender of a gift wrap holds the wrap's throwaway key, so it can sign a deletion request
-(`kind:5`) for a message it sent you, and relays and local event stores honour that. Keep every opened
-message that an order's state rests on in storage of your own that no relay event removes from, and
-rebuild an order from there. Do not rebuild it only from what relays return now.
+(`kind:5`) for a message it sent you, and relays and local event stores honour that. Keep every message
+that an order's state rests on in storage of your own that no relay event removes from, and rebuild an
+order from there. Do not rebuild it only from what relays return now.
 
-Keep two more things with each message: the time this device first saw it, and its place in the order
+What goes to disk is the JSON text of the gift wrap: the wrap as you received it, or `toSelf.json` for a
+message of your own. An opened message (`JsRumor`) cannot be written to disk and read back. JSON and
+IndexedDB lose what the library reads from it, and no call turns the text of its `unsignedJson()` back
+into one. After a restart, open each kept wrap again, and rebuild the order from the opened messages.
+
+Keep two more things with each wrap: the time this device first saw it, and its place in the order
 in which the messages counted. Rebuild an order in that order, with a clock that answers the kept time
 of the message being read. The library checks a payment request against the clock when it accepts it.
 With a clock that answers today's time, a request that was paid last week is refused `INVOICE_EXPIRED`,
@@ -160,13 +165,22 @@ A message can arrive before one it depends on, and count only once that one is t
 time this device first saw it then too, or the rebuilt order can differ from the first one.
 
 The store of accepted payment requests has to be rebuilt with the order. A `JsAcceptedRequest` cannot be
-written to disk, so after a restart your `JsPaymentRequestStore` is empty. The following function
-rebuilds an order up to `paid` and puts its payment requests back into that store. The buyer's client and
-the provider's client use it in the same way, each with its own opened copies of the messages:
+written to disk either, so after a restart your `JsPaymentRequestStore` is empty. Of the following two
+functions, the first opens the kept messages, and the second rebuilds an order up to `paid` and puts its
+payment requests back into that store. The buyer's client and the provider's client use them in the same
+way, each with its own copies of the messages:
 
 ```js
-// `kept` lists the messages of one order in the order in which they counted, as { rumor, seenAt }.
-// `rumor` is what `open` answered. `seenAt` is the kept time: unix seconds, as a decimal string.
+// `saved` is what was read from disk for one order, such as JSON.parse(text): a list of { wrap, seenAt }
+// in the order in which the messages counted. `wrap` is the gift wrap's JSON, as a string. `seenAt` is
+// the kept time: unix seconds, as a decimal string.
+// The answer is null when a wrap did not open. Do not rebuild the order without it.
+function openKept(saved, signer, environment) {
+  const kept = saved.map(({ wrap, seenAt }) => ({ rumor: open(wrap, signer, environment).rumor, seenAt }));
+  return kept.every(({ rumor }) => rumor) ? kept : null;
+}
+
+// `kept` lists the messages of one order, as `openKept` answered them.
 // The proposal comes first and, once the order is accepted, the provider's acceptance second.
 // `store` is your client's own JsPaymentRequestStore. It holds the order's payment requests afterwards.
 function rebuildOrder(kept, providerPubkey, store) {
@@ -203,6 +217,11 @@ function rebuildOrder(kept, providerPubkey, store) {
   return order;
 }
 ```
+
+When `openKept` answers `null`, for example because the signer is locked, tell the user and try again
+later. An order rebuilt without its payment request or its receipt can ask for a second payment. With a
+`JsAsyncSigner`, open each wrap with `openAsync`, and call `rebuildOrder` once all of them have answered,
+with the messages in the kept order.
 
 An order that was paid reads `PAID` here however long ago its invoices expired. Rebuild every order
 before you read new messages from relays, and go on with the order and the same store. Steps 7 to 9 of
