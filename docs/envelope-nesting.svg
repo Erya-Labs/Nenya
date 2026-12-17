@@ -100,8 +100,8 @@
 
   <circle cx="682" cy="332" r="9" fill="#2b2f44"/>
   <text x="682" y="336" fill="#eef0f8" font-size="12" text-anchor="middle">3</text>
-  <text x="698" y="336" fill="#eef0f8" font-size="12">One p = the reader&#8217;s key, no expiration</text>
-  <text x="698" y="352" fill="#9aa0b8" font-size="12">rejected before any decryption</text>
+  <text x="698" y="336" fill="#eef0f8" font-size="12">Exactly one p = the reader&#8217;s key</text>
+  <text x="698" y="352" fill="#9aa0b8" font-size="12">and no expiration tag (&#167;7.1)</text>
 
   <!-- steps 4-9 -->
   <circle cx="670" cy="390" r="9" fill="#1a1d2b" stroke="#2b2f44" stroke-width="1.4"/>
