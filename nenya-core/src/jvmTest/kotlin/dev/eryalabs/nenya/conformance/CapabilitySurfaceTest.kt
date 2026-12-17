@@ -180,6 +180,11 @@ class CapabilitySurfaceTest : PortableCapabilitySurfaceTest() {
                 "otherwise would be reporting an unverified thing as verified (§17)",
         )
         assertNull(evidenceProblem(item), "and the classes it names must be in the main output tree")
+        assertEquals(
+            emptyList(),
+            listOf("order id (§7.4)", "the provider asks for (§7.6)").filter { it !in item.note },
+            "the two checks of §7 that are the client's must stay named in the note (§17)",
+        )
     }
 
     /**

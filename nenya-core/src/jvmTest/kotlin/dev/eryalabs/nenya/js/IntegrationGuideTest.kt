@@ -899,6 +899,24 @@ class IntegrationGuideTest {
         assertTokensAreConstants(guide)
     }
 
+    /**
+     * §7.5: the buyer's step 4 says that only a request's author orders on it, and that
+     * `buildProposalAgainst` leaves that to the client. Without the sentence, a buyer's program orders on
+     * somebody else's request and waits for an answer that never comes.
+     */
+    @Test
+    fun `the buyer's propose step says who orders on a request, and that the library does not check it`() {
+        val sentences = listOf(
+            "On a request, only its author orders (§7.5): the provider's client refuses anybody else's proposal.",
+            "`buildProposalAgainst` does not check this, so compare the request's `authorPubkey` with your user's key first.",
+        )
+        val step = { text: String -> tradeSteps(text, BUYER_HEADING).single { it.number == 4 }.prose }
+        assertSentencesHeld("$BUYER_HEADING, step 4", step(guide), sentences)
+
+        val dropped = collapsed(guide.lines()).replace(sentences[1], "")
+        assertFailsWith<AssertionError> { assertSentencesHeld("$BUYER_HEADING, step 4", dropped.lines(), sentences) }
+    }
+
     /** Negative control: `RELEASE_ORDER_NOT_PAID` misspelt fails, and so does step 9 without the name. */
     @Test
     fun `the buyer's release step with its refusal misspelt or dropped fails`() {
