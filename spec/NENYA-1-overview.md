@@ -71,14 +71,19 @@ Details: §7, §8.1.
 
 1. `proposed`: the buyer sends `kind:16` `type=1` with the listing coordinate, price in
    millisatoshis, fee term and, optionally, `deliver_by` and an acceptance deadline (`expiration`).
+   The order id belongs to the first proposal that used it: another one under the same id is rejected,
+   whoever sent it. Anybody can order on an offer, and only its author on a request.
 2. `accepted`: the provider sends `type=3` `status=accepted` with byte-identical terms, sealed by
-   its own key. Altered terms are a counter-proposal, answered by a new `type=1` and order id.
+   its own key. It first compares the price, which is the buyer's statement, with the price it asks for.
+   An order whose `deliver_by` has passed is neither proposed nor accepted.
+   Altered terms are a counter-proposal, answered by a new `type=1` and order id.
 3. `committed`: the provider commits to the encrypted file's URL and hashes.
 4. `awaiting_payment`: in the buyer's order, every required payment request has arrived and
    matches the terms.
 5. `paid`: in the buyer's order, the receipt for the provider's payment is verified. That makes the
    order paid from `committed` too, where the fee request has not arrived. The order does not wait
-   for the fee receipt, which is recorded separately. A provider releases on the same receipt.
+   for the fee receipt, which is recorded separately. A provider releases on the same receipt, and
+   only for a payment request that it sealed itself.
 6. `released`: the provider sends the decryption key.
 7. `settled`: the buyer has verified both hashes.
 

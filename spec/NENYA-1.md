@@ -635,6 +635,11 @@ the buyer when proposing, and
 MUST NOT be derived from the coordinate, either pubkey, the price, or the time. A `subject` tag
 (NIP-17) MAY appear on any rumor; an implementation MUST NOT derive any term or state from it.
 
+An order id belongs to the first `type=1` that used it. An implementation MUST reject a `type=1`
+whose order id any other order of its user already uses, whether the user is the buyer or the
+provider there, whoever sealed the new one, and also when the other order has ended. The same rumor
+received again is not a second `type=1`.
+
 #### 7.5 `type=1` — order proposal
 
 ```json
@@ -659,12 +664,16 @@ MUST NOT be derived from the coordinate, either pubkey, the price, or the time. 
 
 - `item` (REQUIRED): the listing coordinate and a quantity. Exactly one `item` tag MUST be present,
   its quantity MUST be `"1"` in v1, and the listing MUST NOT be expired when proposed (§5.6).
+- A request (`30404`) is ordered on by its author alone: a `type=1` that names one and whose seal
+  (`kind:13`) `pubkey` is not the request's author MUST be rejected. An offer (`30402`) is open to
+  any buyer.
 - `amount_msat` is the price in millisatoshis (§8.2). An `["amount", "<sats>"]` tag MAY also be
   present; if `amount × 1000 ≠ amount_msat`, an implementation MUST reject the message and MUST NOT
   prefer one and continue.
 - `expiration` is the acceptance deadline, and §11.2 also applies it to an order not yet `paid`.
   When both are present, `expiration` MUST be strictly earlier than `deliver_by`; an implementation
   MUST reject a proposal that violates this.
+- An implementation MUST NOT propose or accept an order whose `deliver_by` has passed (§4.6).
 - `fee` (write rule; the §8.1 read rule governs): a proposal MUST NOT carry more than one `fee` tag,
   and SHOULD carry exactly one, as `["fee", "0"]` when no fee applies.
 - A proposal MUST NOT carry `review_key` or `review_salt` (§19.2): §8.7 forwards it to the fee
@@ -677,6 +686,11 @@ and `item`, `amount_msat`, `fee` and `deliver_by` byte-identical to the proposal
 implementation MUST NOT treat silence, a `kind:14`, a public event, or a status update with altered
 terms as acceptance. Altered terms make a **counter-proposal**, answered by a new `type=1` with a
 new order id. `review_key` and `review_salt` (§19.2) are not terms and are not compared.
+
+The `amount_msat` of a `type=1` is the buyer's own statement. Before accepting, an implementation
+MUST compare it with the price the provider asks for: the price of its offer, of the bid it made on
+the request, or of a counter-offer it agreed to. It MUST NOT accept a different price, `0` included,
+unless the provider was shown that price and agreed to it.
 
 An implementation MUST establish the provider's pubkey independently of the proposal (the author of
 the offer the `item` coordinate names, or the bidder the buyer chose; §5, §6) and MUST NOT read it
@@ -863,6 +877,10 @@ therefore not replaced inside the order. Where it is the fee recipient's, the fe
 paid through that order, the provider's payment is unaffected, and an implementation SHOULD NOT go on
 asking the buyer for the fee.
 
+A provider holds its own `type=2` to the same rule. Where the `type=2` already stored for that order
+id is not its own request for that order, the provider MUST stop the order: it MUST NOT send a
+request, and MUST NOT release a deliverable for it.
+
 One payment cannot settle two payees. Where a fee request and a provider request on one order have
 invoices with the same payment hash (Appendix C), the fee request is the one that MUST be rejected,
 whichever arrived first. A fee request that was accepted before the provider's arrived MUST give way
@@ -980,7 +998,9 @@ recorded separately, before or after that. An order MUST NOT be kept from `paid`
 request that is missing, or by a fee receipt that is missing or fails a check. An implementation
 SHOULD show that no fee receipt has been recorded. A provider's release
 needs only a verified receipt for its `payee=provider` payment request, when `price_msat` is not
-`0`. The six checks do not bind a fee recipient in that role (§11).
+`0`. That request MUST be one the provider sealed itself: a receipt for a request that any other key
+sealed, the buyer's included, releases nothing. The six checks do not bind a fee recipient in that
+role (§11).
 
 Verification of the invoice's destination node is OPTIONAL in v1; an implementation that omits it
 MUST NOT claim to have verified the destination.
