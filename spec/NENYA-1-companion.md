@@ -158,7 +158,9 @@ invoice has expired by then, it is refused, the receipt for it finds no stored r
 that was paid reads as unpaid and asks for a second payment. The order of the messages is kept for
 the same reason, since each one is judged against the state the earlier ones produced. A message can
 also arrive before one it depends on and be accepted only later. It is judged at the time it was first
-seen there too, so that the first reading and a later rebuild have the same result. Some NIP-17
+seen there too, so that the first reading and a later rebuild have the same result. A program that
+counts its own copy of a message before a relay has taken the recipient's copy can read an order as
+`released` while the buyer, who has paid, never receives the key. Some NIP-17
 clients offer disappearing messages, which put the NIP-40 tag on the wrap. A sender that used them
 would believe its message was sent, while every reader refuses it. NIP-59 requires an unsigned
 rumor: a `sig` key on one comes from a sender that misunderstands the construction or from an

@@ -164,6 +164,19 @@ invoice the provider sends is accepted as if nothing had been paid.
 A message can arrive before one it depends on, and count only once that one is there. Judge it at the
 time this device first saw it then too, or the rebuilt order can differ from the first one.
 
+Count a message of your own only once a relay has taken the copy for its recipient. `seal` answers two
+copies. Write both to disk, apart from the kept messages, before you send anything, and publish
+`toRecipient`. Once a relay has accepted it, publish `toSelf`, step your order with that copy and add it to
+the kept messages with the current time. Until then, show the step as not sent yet, and publish the same
+copy again at intervals and after a restart. Sending an event again does no harm, but a message that is
+built anew can leave the other side with two different ones. An order that counts an unsent message goes
+on as if the other side had it: a provider whose release reached no relay sees the order as `released`,
+and the buyer, who has paid, never receives the key.
+
+A receipt that waits to be sent means that the user has paid, although the order still reads as unpaid.
+Until it counts, do not show the invoice for payment again, and do not step the order with a cancellation
+or with `clock_checked`. While a cancellation of your own waits to be sent, do not show an invoice either.
+
 The store of accepted payment requests has to be rebuilt with the order. A `JsAcceptedRequest` cannot be
 written to disk either, so after a restart your `JsPaymentRequestStore` is empty. Of the following two
 functions, the first opens the kept messages, and the second rebuilds an order up to `paid` and puts its
@@ -296,12 +309,15 @@ These rules come from decision **P**:
 answer `seal` or `open` would give:
 
 ```js
-sealAsync(built.event, recipientPubkeyHex, asyncSigner, (result) => {
+sealAsync(built.event, recipientPubkeyHex, asyncSigner, async (result) => {
   if (!result.ok) return showRefusal(result.reason, result.reasonVocabulary);
-  publish(result.toRecipient.json);
-  publish(result.toSelf.json);
+  saveUnsent(result.toRecipient.json, result.toSelf.json);
+  if (await publish(result.toRecipient.json)) await publish(result.toSelf.json);
 }, environment);
 ```
+
+`saveUnsent` and `publish` stand for your own code. `publish` answers true once a relay has taken the
+event. What to do when none has is in [Messages you have counted](#messages-you-have-counted).
 
 There is no timeout. If the extension never completes a question, `onResult` is never called, and
 nothing is thrown. A completion that arrives twice, or late, changes nothing.
@@ -311,9 +327,11 @@ nothing is thrown. A completion that arrives twice, or late, changes nothing.
 ## One trade, in order
 
 The names in brackets are sections of `spec/NENYA-1.md`. "Seal and send" means `seal` or
-`sealAsync`, then publishing both copies (`toRecipient` and `toSelf`). "Open" means `open` or
-`openAsync` on a gift wrap addressed to you, which answers a `JsRumor`. That includes the `toSelf`
-copy of a message you sent yourself, which is how your client gets a `JsRumor` for it.
+`sealAsync`, then publishing both copies, `toRecipient` first and `toSelf` once a relay has taken
+it. Your own message counts from then on ([Messages you have counted](#messages-you-have-counted)).
+"Open" means `open` or `openAsync` on a gift wrap addressed to you, which answers a `JsRumor`. That
+includes the `toSelf` copy of a message you sent yourself, which is how your client gets a `JsRumor`
+for it.
 
 The order steps below follow **the buyer's client**. It receives every message the order machine
 needs, and it holds the stored payment requests the receipt checks compare against. Every order
