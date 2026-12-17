@@ -34,7 +34,7 @@ class StateMachineCasesTest {
 
         const val MARKER: String = "Include as named cases: "
 
-        /** Each named case, as revision `1.16` states it, to the `file#JsName` of every test proving it. */
+        /** Each named case, as revision `1.18` states it, to the `file#JsName` of every test proving it. */
         val CASES: Map<String, List<String>> = mapOf(
             "a buyer's fee-bearing order reaching `awaiting_payment` and then `paid` (the §8.5 deadlock probe)" to listOf(
                 "order/OrderControlsTest.kt#a_fee_bearing_order_reaches_awaiting_payment_and_then_paid",
@@ -42,9 +42,15 @@ class StateMachineCasesTest {
             "a provider on the same terms releasing on its own receipt with no fee invoice or fee receipt" to listOf(
                 "js/JsTradeWalkthroughTest.kt#with_no_fee_invoice_the_provider_s_own_receipt_is_evidenced_and_its_release_builds",
             ),
-            "a buyer's order holding only the provider's receipt staying in `awaiting_payment`" to listOf(
-                "order/OrderControlsTest.kt#an_incomplete_receipt_set_leaves_the_order_awaiting_payment",
-                "js/JsTradeWalkthroughTest.kt#a_fee_bearing_trade_with_the_fee_unpaid_stays_awaiting_payment_and_refuses_the_release",
+            "a buyer's order reaching `paid` on the provider's receipt alone, with the fee receipt recorded " +
+                "before that and after it" to listOf(
+                    "order/FeeReceiptRecordTest.kt#the_provider_s_receipt_alone_reaches_paid_and_the_fee_receipt_is_recorded_after_it",
+                    "order/FeeReceiptRecordTest.kt#a_fee_receipt_recorded_first_stays_recorded_when_the_order_reaches_paid",
+                    "js/JsTradeWalkthroughTest.kt#a_fee_bill_that_cannot_be_paid_holds_nothing_and_the_trade_ends_settled_with_the_fee_open",
+                ),
+            "a buyer's order holding only the fee receipt staying in `awaiting_payment`" to listOf(
+                "order/OrderControlsTest.kt#a_fee_receipt_alone_leaves_the_order_awaiting_payment",
+                "order/FeeReceiptRecordTest.kt#a_fee_receipt_recorded_first_stays_recorded_when_the_order_reaches_paid",
             ),
             "a buyer's fee-bearing order with no fee request staying `committed` and reaching `cancelled` on its own `type=3`" to listOf(
                 "js/JsTradeWalkthroughTest.kt#a_fee_request_that_does_not_arrive_leaves_the_buyer_s_order_committed_until_it_cancels",
@@ -115,7 +121,7 @@ class StateMachineCasesTest {
     @Test
     fun `the row's named cases are exactly the pinned cases`() {
         val cases = namedCases(vendored)
-        assertEquals(10, cases.size, "revision 1.16's row names ten cases")
+        assertEquals(11, cases.size, "revision 1.18's row names eleven cases")
         assertEquals(cases.size, cases.toSet().size, "no case is named twice")
         assertEquals(CASES.keys, cases.toSet())
     }
@@ -144,7 +150,7 @@ class StateMachineCasesTest {
     @Test
     fun `a case added to the row fails`() {
         val added = withRow { it.replace("; and ", "; an order reaching `settled` twice; and ") }
-        assertEquals(11, namedCases(added).size)
+        assertEquals(12, namedCases(added).size)
         assertNotEquals(CASES.keys, namedCases(added).toSet())
     }
 
@@ -153,7 +159,7 @@ class StateMachineCasesTest {
     fun `a case removed from the row fails`() {
         for (case in namedCases(vendored).dropLast(1)) {
             val removed = withRow { it.replace("$case; ", "") }
-            assertEquals(9, namedCases(removed).size, "\"$case\" removed")
+            assertEquals(10, namedCases(removed).size, "\"$case\" removed")
             assertNotEquals(CASES.keys, namedCases(removed).toSet(), "\"$case\" removed")
         }
     }

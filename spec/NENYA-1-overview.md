@@ -39,7 +39,9 @@ Details: §4.2, §4.5, §5, §6.
 Every message after the bid is a NIP-17 private message in three layers. The rumor is the unsigned
 message, with the true time in `created_at`. The seal (`kind:13`) is the rumor encrypted with
 NIP-44 and signed by the sender's key. The gift wrap (`kind:1059`) is the seal encrypted again and
-signed by a one-time key, with exactly one `p` tag naming the recipient.
+signed by a one-time key, with exactly one `p` tag naming the recipient. A wrap that carries an
+`expiration` tag is rejected, and a message once accepted keeps counting if its wrap is later
+deleted or missing.
 
 ![The envelope: rumor, seal and wrap, their keys, timestamps and size bounds, and the read order](../docs/envelope-nesting.svg)
 
@@ -72,8 +74,9 @@ Details: §7, §8.1.
 3. `committed`: the provider commits to the encrypted file's URL and hashes.
 4. `awaiting_payment`: in the buyer's order, every required payment request has arrived and
    matches the terms.
-5. `paid`: in the buyer's order, every required payment has a verified receipt. A provider
-   releases on the verified receipt for its own invoice.
+5. `paid`: in the buyer's order, the receipt for the provider's payment is verified. The order does
+   not wait for the fee receipt, which is recorded separately. A provider releases on the same
+   receipt.
 6. `released`: the provider sends the decryption key.
 7. `settled`: the buyer has verified both hashes.
 
@@ -116,7 +119,8 @@ the fee payment request and the fee receipt; any divergence aborts the order.
 
 The buyer pays two invoices, never one invoice that a party splits: the provider's, for exactly
 the price, and the fee recipient's, for exactly the fee, sealed by the fee recipient's own key and
-accepted only in the transition into `awaiting_payment`. A payee is required only if the terms
+accepted only in the transition into `awaiting_payment`. An invoice with the payment hash of the
+other payee's is rejected. A payee is required only if the terms
 name it and its expected amount is non-zero, so a fee that computes to zero has no invoice. When
 an order with a non-zero fee is committed, the buyer sends the fee recipient a copy of the
 proposal, which tells it the order exists and is not evidence of anything else.
@@ -136,14 +140,16 @@ Evidence is a value an implementation verifies itself, by computation. A wallet'
 status message, a zap receipt or a relay's acceptance is not evidence and changes no order state.
 The only evidence v1 defines is a Lightning preimage: the 32-byte value whose SHA-256 equals the
 payment hash of a BOLT-11 invoice. The receipt (`kind:17`) carries
-`["payment", "lightning", "<bolt11>", "<preimage>"]`. The payment counts when:
+`["payment", "lightning", "<bolt11>", "<preimage>"]`. A receipt counts only from the order's buyer:
+the payee knows the preimage of its own invoice, so one from any other key is rejected. The payment
+counts when:
 
 1. the invoice is byte-identical to the stored payment request for the same order and payee;
 2. the preimage is lowercase hex of exactly 32 bytes, and its SHA-256 equals the payment hash;
 3. the invoice amount equals the payee's expected amount, and the invoice had not expired when its
    payment request was accepted;
 4. for a fee, the fee term matches, the fee invoice was sealed by the fee recipient's key, and the
-   order was already in `awaiting_payment`.
+   order has reached `awaiting_payment`. The order can be `paid` already.
 
 A fee recipient that is not also the provider holds no order and no stored request, so it cannot
 make check 4; the buyer makes it.

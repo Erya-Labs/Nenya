@@ -13,7 +13,8 @@ import kotlin.test.fail
 
 /**
  * Revision `1.15`'s text (decision U): a fee is not enforced against the buyer, a provider's release
- * needs only its own receipt, and §11's table is the buyer's order.
+ * needs only its own receipt, and §11's table is the buyer's order. What a buyer's `paid` waits for is
+ * revision `1.18`'s, and `PaidOrderRulesTest` holds it.
  *
  * Each sentence decision U writes into §8's lead, §9.2, §10.3 and §11's lead is held to its home
  * section, stated **exactly once** in the whole document, as [FeeRecipientCopyRuleTest] holds §8.7's.
@@ -36,8 +37,6 @@ class FeeNotEnforcedRuleTest {
         "## 8. " to "A provider need not see the fee paid before it releases the deliverable, and a buyer that " +
             "does not pay the fee can still receive the deliverable.",
         "## 8. " to "§9.2 states which receipts each needs.",
-        "### 9.2 " to "A buyer's order becomes `paid` only when each payee named in the terms with a non-zero " +
-            "expected amount (§8.3) has a verified receipt.",
         "### 9.2 " to "A provider's release needs only a verified receipt for its `payee=provider` payment request, " +
             "when `price_msat` is not `0`.",
         "### 9.2 " to "The six checks do not bind a fee recipient in that role (§11).",

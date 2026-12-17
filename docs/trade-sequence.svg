@@ -128,7 +128,7 @@
     <text x="240" y="1106" fill="#9aa0b8" font-size="12">preimage: 64 lowercase hex &#183; SHA-256(preimage) = payment_hash</text>
     <!-- fee receipt -->
     <text x="315" y="1138" fill="#eef0f8" font-size="13" font-weight="600">payment receipt &#8212; kind:17 &#183; payee = fee</text>
-    <text x="315" y="1164" fill="#9aa0b8" font-size="12">the buyer checks it only in its own awaiting_payment (&#167;8.5)</text>
+    <text x="315" y="1164" fill="#9aa0b8" font-size="12">the buyer checks it once awaiting_payment, or later (&#167;8.5)</text>
     <text x="315" y="1180" fill="#9aa0b8" font-size="12">the fee recipient holds no order</text>
     <!-- release -->
     <text x="240" y="1196" fill="#eef0f8" font-size="13" font-weight="600">release &#8212; kind:15 file message</text>
@@ -148,7 +148,7 @@
     <text x="948" y="868"  fill="#f5b942" font-size="12" font-weight="600">&#8594; awaiting_payment</text>
     <text x="948" y="884"  fill="#9aa0b8" font-size="12">one valid type=2 per required payee</text>
     <text x="948" y="1150" fill="#f5b942" font-size="12" font-weight="600">&#8594; paid</text>
-    <text x="948" y="1166" fill="#9aa0b8" font-size="12">all required receipts verified</text>
+    <text x="948" y="1166" fill="#9aa0b8" font-size="12">provider&#8217;s receipt verified</text>
     <text x="948" y="1208" fill="#f5b942" font-size="12" font-weight="600">&#8594; released</text>
   </g>
 

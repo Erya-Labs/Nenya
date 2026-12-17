@@ -55,7 +55,7 @@
   <text x="232" y="121" fill="#9aa0b8" font-size="12" text-anchor="middle"><tspan x="232" y="121">terms accepted,</tspan><tspan x="232" y="136">byte-identical</tspan></text>
   <text x="336" y="106" fill="#9aa0b8" font-size="12" text-anchor="middle"><tspan x="336" y="106">commitment</tspan><tspan x="336" y="121">(type=5)</tspan><tspan x="336" y="136">with x and ox</tspan></text>
   <text x="440" y="106" fill="#9aa0b8" font-size="12" text-anchor="middle"><tspan x="440" y="106">required</tspan><tspan x="440" y="121">payment requests</tspan><tspan x="440" y="136">received</tspan></text>
-  <text x="544" y="106" fill="#9aa0b8" font-size="12" text-anchor="middle"><tspan x="544" y="106">required</tspan><tspan x="544" y="121">receipts</tspan><tspan x="544" y="136">verified</tspan></text>
+  <text x="544" y="106" fill="#9aa0b8" font-size="12" text-anchor="middle"><tspan x="544" y="106">provider&#8217;s</tspan><tspan x="544" y="121">receipt</tspan><tspan x="544" y="136">verified</tspan></text>
   <text x="648" y="136" fill="#9aa0b8" font-size="12" text-anchor="middle">key released</text>
   <text x="752" y="121" fill="#9aa0b8" font-size="12" text-anchor="middle"><tspan x="752" y="121">delivery</tspan><tspan x="752" y="136">verified</tspan></text>
 

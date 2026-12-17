@@ -14,7 +14,7 @@ library, not an application or a service; `nenya-core` is one reference implemen
 
 ## 0. Status of this document
 
-This is NENYA-1, version `1`, **revision `1.17`** of the Nenya wire format. It is a draft:
+This is NENYA-1, version `1`, **revision `1.18`** of the Nenya wire format. It is a draft:
 nothing in it is deployed, and its reserved identifiers are not registered.
 
 A short non-normative summary is [the overview](NENYA-1-overview.md). The revision history is in
@@ -519,8 +519,8 @@ A duplicate key MUST be rejected at every layer (§4.3).
 2. Seal it: NIP-44-encrypt the rumor's JSON into the `content` of a `kind:13` with empty `tags`,
    signed by the sender's key.
 3. Gift wrap it: NIP-44-encrypt the seal's JSON into the `content` of a `kind:1059` carrying exactly
-   one `["p", "<recipient-pubkey>", "<relay-url>"]` tag, signed by a keypair freshly generated for
-   that wrap. Kind `21059` MUST NOT be used.
+   one `["p", "<recipient-pubkey>", "<relay-url>"]` tag and no `expiration` tag (NIP-40), signed by a
+   keypair freshly generated for that wrap. Kind `21059` MUST NOT be used.
 4. Produce one copy for the recipient and one for the sender, each sealed to its addressee. The
    throwaway keypair MUST differ between the copies and MUST equal neither party's key.
 5. `created_at` on each seal and each wrap (four values) MUST be drawn independently and uniformly
@@ -532,7 +532,7 @@ and no part of the message is reported.
 1. **Id.** Recompute the wrap's `id` and reject on mismatch (§4.1).
 2. **Kind.** Reject any kind other than `1059`.
 3. **Recipient.** The wrap MUST carry exactly one `p` tag, whose value MUST be the reader's public
-   key; reject otherwise, before any decryption.
+   key, and MUST NOT carry an `expiration` tag (NIP-40); reject otherwise, before any decryption.
 4. **Wrap signature.** An implementation that verifies BIP-340 signatures MUST verify the wrap's
    signature against its `pubkey` and MUST reject the wrap on failure.
 5. **Decrypt** the wrap's `content` to the seal's JSON.
@@ -548,6 +548,11 @@ An implementation that does not verify signatures (§17) MUST continue past step
 perform §7.2's pubkey-equality check, and MUST report such messages as authenticated-by-decryption
 only, never as signature-verified. One that verifies MUST reject a bad signature and MUST NOT report
 a message as signature-verified on a verdict it did not obtain (§7.2, §17).
+
+An accepted message keeps counting. A deletion request (`kind:5`, NIP-09) for its gift wrap,
+whichever key signed it, or a wrap that a relay or a local store no longer holds MUST NOT undo a
+message an implementation has already accepted. An implementation MUST keep the accepted messages
+that its orders' states rest on.
 
 An implementation MAY reject event JSON carrying an unknown top-level key, and MAY reject a message
 whose recipient equals its sender other than as the sender's own copy from step 4.
@@ -811,7 +816,8 @@ happening on write.
 ### 8.5 Fees settle only at settlement
 
 No fee may be paid, and no fee receipt (`kind:17`, `payee=fee`) accepted, before the buyer's order
-reaches `awaiting_payment`. A fee payment request (`kind:16` `type=2`, `payee=fee`) is accepted
+reaches `awaiting_payment`. From then on a fee receipt is accepted whenever it arrives, including
+once the order is `paid`, `released` or `settled`. A fee payment request (`kind:16` `type=2`, `payee=fee`) is accepted
 only in the transition into `awaiting_payment` (§11.2). §11.3 invariant 2 tests this.
 
 ### 8.6 Two invoices, never one — the non-custodial rule
@@ -839,9 +845,9 @@ A `type=2` with `["payee", "provider"]` MUST arrive in a gift wrap whose seal (`
 is the key the order's acceptance was checked against (§7.6, §11.2); any other MUST be rejected.
 
 Once a `type=2` is accepted for an `(order, payee)` pair, a second MUST be rejected rather than
-replacing it, and a `type=2` whose BOLT-11 string is byte-identical to one accepted for another
-payee on the same order MUST be rejected. An implementation MUST reject a `type=2` whose invoice has
-expired at the clock reading it would record for that acceptance (§9.2 check 5).
+replacing it, and a `type=2` whose invoice has the same payment hash (Appendix C) as one accepted for
+another payee on the same order MUST be rejected. An implementation MUST reject a `type=2` whose
+invoice has expired at the clock reading it would record for that acceptance (§9.2 check 5).
 
 ### 8.7 Verifying that a fee invoice is the fee recipient's
 
@@ -917,6 +923,10 @@ receipt whose `payment` tag has the GammaMarkets shape
 }
 ```
 
+A receipt counts only when its seal (§7.2) is the order's buyer's: the key that the order's `type=1`
+is attributed to. A receipt sealed by any other key, the provider's and the fee recipient's
+included, MUST be rejected.
+
 An implementation MUST itself perform all six checks before treating a payment as made:
 
 1. **Invoice identity.** The receipt's BOLT-11 string MUST be byte-identical to the one in the
@@ -933,12 +943,15 @@ An implementation MUST itself perform all six checks before treating a payment a
 5. **Expiry check.** The invoice's `timestamp + expiry` MUST NOT be earlier than the injected
    clock's value persisted at acceptance (check 1, §4.6); it is not re-evaluated at verification.
 6. **Fee-term check.** For a `payee=fee` receipt, the fee term MUST match (§8.4), the sealing key
-   MUST be the fee recipient's (§8.7), and the state MUST already be `awaiting_payment` (§8.5).
+   MUST be the fee recipient's (§8.7), and the order MUST have reached `awaiting_payment` (§8.5):
+   it is `awaiting_payment`, `paid`, `released` or `settled`.
 
-A buyer's order becomes `paid` only when each payee named in the terms with a non-zero expected
-amount (§8.3) has a verified receipt. A provider's release needs only a verified receipt for its
-`payee=provider` payment request, when `price_msat` is not `0`. The six checks do not bind a fee
-recipient in that role (§11).
+A buyer's order becomes `paid` when the receipt for its `payee=provider` payment request is verified,
+or with no receipt when `price_msat` is `0`. A fee receipt is verified and recorded separately,
+before or after that. An order MUST NOT be kept from `paid` by a fee receipt that is missing or
+fails a check, and an implementation SHOULD show that the fee is still open. A provider's release
+needs only a verified receipt for its `payee=provider` payment request, when `price_msat` is not
+`0`. The six checks do not bind a fee recipient in that role (§11).
 
 Verification of the invoice's destination node is OPTIONAL in v1; an implementation that omits it
 MUST NOT claim to have verified the destination.
@@ -1101,7 +1114,7 @@ Canonical lowercase tokens, carried in `["status", "<value>"]` on `kind:16` `typ
 | `accepted` | provider has accepted the terms as sent |
 | `committed` | provider has published the deliverable commitment (`type=5`) with `x` and `ox` |
 | `awaiting_payment` | every **required** payment request (`type=2`) has been received and validated against the terms — required meaning named by the terms **and** carrying a non-zero expected amount (§8.3, §9.2) |
-| `paid` | every **required** receipt has been **verified** per §9.2, with "required" as above |
+| `paid` | the receipt for the provider's payment has been **verified** per §9.2; an order whose `price_msat` is `0` needs none. A fee receipt is recorded separately |
 | `released` | provider has sent the `kind:15` with the decryption key |
 | `settled` | buyer has verified `x` and `ox`. **Terminal, success.** |
 | `cancelled` | either party cancelled before `paid`. **Terminal.** |
@@ -1133,7 +1146,7 @@ and MUST NOT derive order state from a listing `status`.
 | `accepted` | `cancelled` / `expired` | as above |
 | `committed` | `awaiting_payment` | one valid `type=2` per **required** payee — a payee named by the terms whose expected amount is non-zero; provider invoice amount `== price_msat`; fee invoice, when `fee_msat > 0`, amount `== fee_msat`, sealed by the fee recipient (§8.7), fee term matching (§8.4). A fee payee whose computed `fee_msat` is `0` requires **no** invoice and **no** receipt (§8.3). Accepting the fee `type=2` is part of *this* transition and is legal here and nowhere earlier (§8.5) |
 | `committed` | `cancelled` / `expired` / `disputed` | as above |
-| `awaiting_payment` | `paid` | **all** required receipts verified per §9.2, with "required" as in the row above |
+| `awaiting_payment` | `paid` | the receipt for the provider's payment verified per §9.2, or no receipt when `price_msat` is `0`. A fee receipt is not waited for: it is recorded in `awaiting_payment` or later and moves no state (§8.5, §9.2) |
 | `awaiting_payment` | `cancelled` / `expired` / `disputed` | as above |
 | `paid` | `released` | `kind:15` from the provider whose `order` tag names **this** order (§7.4), carrying key and nonce, with `x`, `ox`, `size` and `file-type` byte-identical to the commitment (§10.3) |
 | `paid` | `disputed` | the injected clock passes `deliver_by` from the accepted terms and no `kind:15` carrying a decrypting key has been received. If the accepted terms carry no `deliver_by`, an implementation MUST apply and display a release timeout of its own and MUST NOT leave the order in `paid` indefinitely |
@@ -1164,6 +1177,8 @@ not a wire term like `expiration` or `deliver_by`; different windows are equally
 4. `settled` is reachable only through the buyer's own hash computation.
 5. A `type=3` status update claiming `paid` or `settled`, from any key, MUST NOT change state;
    only `cancelled` is accepted on a counterparty's assertion alone, and only before `paid`.
+6. Nothing a fee recipient sends, or fails to send, after its payment request is accepted keeps a
+   buyer's order from `paid`.
 
 ### 11.4 Where escrow would go
 
@@ -1318,8 +1333,9 @@ use of `31555` (§19).
 These decisions are closed: `SAT`, not `btc`, as the price unit (§4.4); two kinds, not one kind
 with a buy/sell discriminator (§5); rejecting, not resolving, duplicate single-cardinality tags
 (§4.3); a fee not enforced against the buyer, not a release conditional on the fee (§8); a buyer's
-order that waits for the fee request, not one that goes on without it (§8.8); pay-on-delivery, not
-a hold-invoice pay-for-key exchange (§11.4).
+order that waits for the fee request, not one that goes on without it (§8.8); a buyer's order that
+becomes `paid` without the fee receipt, not one that waits for it (§9.2); pay-on-delivery, not a
+hold-invoice pay-for-key exchange (§11.4).
 
 ---
 
@@ -1337,15 +1353,18 @@ An implementation is **NENYA-1 conformant** if it:
    with `A`/`a` (never `E`/`e`), `K`/`k` and `P`/`p` all present and all matching the listing.
    Private bidding (§6.1) is OPTIONAL; an implementation that offers only private bidding is
    not conformant;
-4. enforces the seal/rumor pubkey equality check (§7.2) and publishes a `kind:10050` (§7.3);
+4. enforces the seal/rumor pubkey equality check (§7.2), rejects a gift wrap carrying an
+   `expiration` tag, keeps counting an accepted message whose wrap is deleted or missing (§7.1),
+   and publishes a `kind:10050` (§7.3);
 5. requires a signed fee term, computes the fee exactly as specified without overflow,
    refuses an inconsistent term (§8.4), refuses a fee **payment** before `awaiting_payment`
    while accepting the fee **payment request** as part of the `committed → awaiting_payment`
    transition and never earlier (§8.5), requires no invoice for a payee whose computed amount
    is `0` (§8.3), checks that a named fee recipient is reachable before proposing (§8.1), and
-   refuses a combined invoice (§8.6);
-6. advances to `paid` only on evidence it verified itself, per §9.2, having persisted the
-   payment requests — **and their acceptance timestamps** — that evidence is checked against;
+   refuses a combined invoice and one sharing another payee's payment hash (§8.6);
+6. advances to `paid` only on evidence it verified itself, from the order's buyer, per §9.2, having
+   persisted the payment requests — **and their acceptance timestamps** — that evidence is checked
+   against;
 7. commits and verifies `x` and `ox` with the encryption parameters in §10.2 (§10);
 8. implements the state machine as a total function and refuses every unlisted transition
    (§11);
@@ -1372,11 +1391,11 @@ externally-authored vectors rather than to the implementer's own understanding.
 | Event id serialisation | NIP-01 examples plus hand-built cases covering all seven shortcut escapes, at least one `\u00XX` control character (§4.1), a `0x7f` DEL emitted verbatim, non-BMP characters, empty tags, and empty content; plus negative controls for text with no UTF-8 encoding — a lone high surrogate, a lone low surrogate and a reversed pair, each rejected (§4.1) rather than hashed. Ids for the hand-built cases SHOULD be cross-checked against `nostr-tools` and `go-nostr` rather than against the implementer's own reading of NIP-01 |
 | Schnorr signatures | the BIP-340 CSV (19 cases), including the invalid ones |
 | NIP-44 encryption | `nip44.vectors.json` (128 cases), SHA-256 `269ed0f69e4c192512cc779e78c555090cebc7c785b609e338a62afc3ce25040` |
-| Gift wrap round trip | the two worked gift wraps in NIP-17's Examples section, plus NIP-59's worked seal and rumor. **What can be checked with no cryptography at all** — and therefore offline, by an implementation that delegates secp256k1 and NIP-44 to its embedding client — is that all four parse as event JSON under §7.1's object rules and that each one's `id` recomputes from §4.1's serialisation. That is the half of the envelope this document defines; decrypting them needs keys the examples do not publish. Note that NIP-59's worked **wrap** carries a trailing comma and is not strict JSON: it is a documentation example, not a vector, and a parser that accepts it is a parser that accepts malformed input from a relay. Use NIP-17's two for the wrap layer. Bound checks — 65 535-byte plaintext, 87 472-character wrap `content`, 40 960-byte rumor JSON (§4.3) — are derivable from NIP-44's own `calc_padded_len` vectors and need no keys either |
+| Gift wrap round trip | the two worked gift wraps in NIP-17's Examples section, plus NIP-59's worked seal and rumor. **What can be checked with no cryptography at all** — and therefore offline, by an implementation that delegates secp256k1 and NIP-44 to its embedding client — is that all four parse as event JSON under §7.1's object rules and that each one's `id` recomputes from §4.1's serialisation. That is the half of the envelope this document defines; decrypting them needs keys the examples do not publish. Note that NIP-59's worked **wrap** carries a trailing comma and is not strict JSON: it is a documentation example, not a vector, and a parser that accepts it is a parser that accepts malformed input from a relay. Use NIP-17's two for the wrap layer. Bound checks — 65 535-byte plaintext, 87 472-character wrap `content`, 40 960-byte rumor JSON (§4.3) — are derivable from NIP-44's own `calc_padded_len` vectors and need no keys either. Include as a negative control a wrap carrying an `expiration` tag, rejected before any decryption (§7.1) |
 | BOLT-11 parsing | the BOLT-11 Examples appendix |
-| Preimage verification | invoices with known preimages, **plus** negative controls: wrong preimage, 31-byte preimage, 33-byte preimage, uppercase hex, preimage of the wrong invoice |
+| Preimage verification | invoices with known preimages, **plus** negative controls: wrong preimage, 31-byte preimage, 33-byte preimage, uppercase hex, preimage of the wrong invoice, a correct preimage in a receipt the provider sealed itself (§9.2), a fee invoice with the payment hash of the provider's (§8.6) |
 | Fee arithmetic | boundary cases at `bps = 0`, `bps = 10000`, the msat rounding example in §8.3, an overflow probe at the supply cap, and the non-zero-`bps`-but-zero-`fee_msat` case (`bps = 1`, `price_msat = 3000`) |
-| State machine | every legal transition, **and** an enumeration proving every unlisted pair is refused. Include as named cases: a buyer's fee-bearing order reaching `awaiting_payment` and then `paid` (the §8.5 deadlock probe); a provider on the same terms releasing on its own receipt with no fee invoice or fee receipt; a buyer's order holding only the provider's receipt staying in `awaiting_payment`; a buyer's fee-bearing order with no fee request staying `committed` and reaching `cancelled` on its own `type=3`; an order whose `fee_msat` computes to `0` reaching `paid` with no fee invoice (the §8.3 deadlock probe); a `type=1` with no `fee` tag opening at zero fee; a `type=6`, a `type=7` and a `kind:14` each advancing nothing from every state; an order in `released` whose served blob was refused for its length — which is no hash mismatch (§10.4) — reaching `disputed` at the verification deadline, probed one second before the deadline, at it exactly, and one second after; the same order under each fallback anchor in turn, with the candidate deadlines chosen so that anchoring on the wrong one would be visible; and an order with no clock reading at `paid`, none at release and no `deliver_by`, reporting that it has no deadline to check rather than that it is pending |
+| State machine | every legal transition, **and** an enumeration proving every unlisted pair is refused. Include as named cases: a buyer's fee-bearing order reaching `awaiting_payment` and then `paid` (the §8.5 deadlock probe); a provider on the same terms releasing on its own receipt with no fee invoice or fee receipt; a buyer's order reaching `paid` on the provider's receipt alone, with the fee receipt recorded before that and after it; a buyer's order holding only the fee receipt staying in `awaiting_payment`; a buyer's fee-bearing order with no fee request staying `committed` and reaching `cancelled` on its own `type=3`; an order whose `fee_msat` computes to `0` reaching `paid` with no fee invoice (the §8.3 deadlock probe); a `type=1` with no `fee` tag opening at zero fee; a `type=6`, a `type=7` and a `kind:14` each advancing nothing from every state; an order in `released` whose served blob was refused for its length — which is no hash mismatch (§10.4) — reaching `disputed` at the verification deadline, probed one second before the deadline, at it exactly, and one second after; the same order under each fallback anchor in turn, with the candidate deadlines chosen so that anchoring on the wrong one would be visible; and an order with no clock reading at `paid`, none at release and no `deliver_by`, reporting that it has no deadline to check rather than that it is pending |
 | Reviews (§19) | a named and an anonymous review of a provider and of a buyer, signed by keys the implementation under test does not hold; plus negative controls, each neither shown nor counted: a bad signature on the review and on its statement, and each with no signature verdict; a wrong preimage, an uppercase preimage, and a `preimage` tag in a review of a buyer; a statement with an extra, missing or reordered tag, a `created_at` other than `0`, non-empty `content`, or a JSON value over §4.3's tag-value bound; an uppercase `d` value; a review key equal to the subject; a named review with a wrong salt, and an anonymous review carrying a `salt`; two `thumb` ratings, and the value `"0.3"`. For the score: a newer withdrawal hiding an older review; a newer copy with a bad signature hiding nothing; two reviews over one statement counted once, the named one kept; a named review over a second statement the subject signed for the same review key, displacing nothing; a named review by a muted author, whose anonymous review over the same statement is not counted either. In the channel: an acceptance sealed by a key other than the provider's, a `type=7` sealed by a key other than the buyer's, and a bill statement naming another payment hash, each failing §19.2's checks |
 
 Vectors that only prove the happy path prove very little. Every check above whose failure

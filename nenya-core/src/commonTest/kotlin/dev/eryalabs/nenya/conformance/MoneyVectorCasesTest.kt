@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
  * each one is held here to the tests in this repository that prove it, as [StateMachineCasesTest] holds
  * the "State machine" row.
  *
- * The preimage row names a known-preimage case, then five negative controls after `negative controls: `,
+ * The preimage row names a known-preimage case, then seven negative controls after `negative controls: `,
  * separated by `, `. The fee row names five cases after `boundary cases at `, separated by `, ` outside
  * parentheses — the fifth carries a `, ` inside its own — the last opening `and `. [preimageCases] and
  * [feeCases] read them from the vendored specification through [StateMachineCasesTest.rowAfter], and
@@ -38,7 +38,7 @@ class MoneyVectorCasesTest {
 
         const val FEE_MARKER: String = "boundary cases at "
 
-        /** Each preimage case, as revision `1.15` states it, to the `file#JsName` of every test proving it. */
+        /** Each preimage case, as revision `1.18` states it, to the `file#JsName` of every test proving it. */
         val PREIMAGE_CASES: Map<String, List<String>> = mapOf(
             "invoices with known preimages" to listOf(
                 "settlement/SettlementCheckOneTest.kt#a_receipt_matching_its_stored_request_evidences_the_payment",
@@ -58,6 +58,14 @@ class MoneyVectorCasesTest {
             ),
             "preimage of the wrong invoice" to listOf(
                 "settlement/SettlementCheckOneTest.kt#a_preimage_for_another_invoice_against_the_stored_one_yields_t3s_own_refusal",
+            ),
+            "a correct preimage in a receipt the provider sealed itself (§9.2)" to listOf(
+                "settlement/ReceiptSenderTest.kt#a_receipt_the_provider_sealed_itself_is_refused_when_the_buyer_is_named",
+                "js/JsTradeWalkthroughTest.kt#a_receipt_the_provider_writes_for_its_own_invoice_counts_nowhere",
+            ),
+            "a fee invoice with the payment hash of the provider's (§8.6)" to listOf(
+                "settlement/RequestStorageTest.kt#a_fee_invoice_with_the_provider_invoice_s_payment_hash_is_refused_in_either_order",
+                "js/JsTradeWalkthroughTest.kt#a_fee_bill_with_the_provider_s_payment_hash_is_refused_and_a_sound_one_is_then_accepted",
             ),
         )
 
@@ -150,7 +158,7 @@ class MoneyVectorCasesTest {
     @Test
     fun `the preimage row's cases are exactly the pinned cases`() {
         val cases = preimageCases(vendored)
-        assertEquals(6, cases.size, "revision 1.15's row names a known-preimage case and five negative controls")
+        assertEquals(8, cases.size, "revision 1.18's row names a known-preimage case and seven negative controls")
         assertEquals(cases.size, cases.toSet().size, "no case is named twice")
         assertEquals(PREIMAGE_CASES.keys, cases.toSet())
     }
@@ -188,7 +196,7 @@ class MoneyVectorCasesTest {
     @Test
     fun `a case added to either row fails`() {
         val preimage = withRow(PREIMAGE_ROW) { it.replace("uppercase hex, ", "uppercase hex, a 32-byte preimage of all zeros, ") }
-        assertEquals(7, preimageCases(preimage).size)
+        assertEquals(9, preimageCases(preimage).size)
         assertNotEquals(PREIMAGE_CASES.keys, preimageCases(preimage).toSet())
 
         val fee = withRow(FEE_ROW) { it.replace(", and ", ", `bps = 5000`, and ") }
@@ -201,10 +209,10 @@ class MoneyVectorCasesTest {
     fun `a case removed from either row fails`() {
         for (case in preimageCases(vendored).drop(1).dropLast(1)) {
             val removed = withRow(PREIMAGE_ROW) { it.replace("$case, ", "") }
-            assertEquals(5, preimageCases(removed).size, "\"$case\" removed")
+            assertEquals(7, preimageCases(removed).size, "\"$case\" removed")
             assertNotEquals(PREIMAGE_CASES.keys, preimageCases(removed).toSet(), "\"$case\" removed")
         }
-        val lastControl = withRow(PREIMAGE_ROW) { it.replace(", preimage of the wrong invoice", "") }
+        val lastControl = withRow(PREIMAGE_ROW) { it.replace(", a fee invoice with the payment hash of the provider's (§8.6)", "") }
         assertNotEquals(PREIMAGE_CASES.keys, preimageCases(lastControl).toSet(), "the last control removed")
 
         for (case in feeCases(vendored).dropLast(1)) {
