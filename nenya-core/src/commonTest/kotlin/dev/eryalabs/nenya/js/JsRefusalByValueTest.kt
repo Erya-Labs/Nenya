@@ -1056,6 +1056,12 @@ class JsRefusalByValueTest {
         for (points in hostilePoints()) {
             record("fee receipt with hostile points", call(::verifyFeeReceipt) { verifyFeeReceipt(feeReceipt, store, awaiting, points) })
         }
+        for (bad in HOSTILE_HEX + HOSTILE_TEXTS) {
+            record(
+                "fee receipt buyerPubkey=`$bad`",
+                call(::verifyFeeReceipt) { verifyFeeReceipt(feeReceipt, store, awaiting, legalPoints.toTypedArray(), bad) },
+            )
+        }
 
         val signed = listOf(
             FeeTermSighting.onProposal(messages.proposal),

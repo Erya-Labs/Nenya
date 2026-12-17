@@ -9,6 +9,7 @@ import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -48,6 +49,7 @@ class ReceiptSenderTest {
             val forged = receipt(Payee.PROVIDER, author)
             val unasked = assertIs<Settlement.Evidenced>(verify(forged, buyer = null), "$who: passes the six checks")
             assertEquals(author, unasked.sender, "$who: and the settlement says who sealed it")
+            assertFalse(unasked.buyerChecked, "$who: and that nobody compared it")
 
             val refused = assertFailsWith<SettlementException>(who) { verify(forged, buyer) }
             assertEquals(SettlementRejection.RECEIPT_NOT_FROM_BUYER, refused.reason, who)
@@ -63,6 +65,7 @@ class ReceiptSenderTest {
         for (named in listOf(buyer, buyer.uppercase())) {
             val settlement = assertIs<Settlement.Evidenced>(verify(receipt(Payee.PROVIDER, buyer), named))
             assertEquals(buyer, settlement.sender)
+            assertTrue(settlement.buyerChecked)
             assertEquals(emptySet(), settlement.checksNotPerformedHere)
         }
     }
@@ -95,7 +98,8 @@ class ReceiptSenderTest {
             val refused = assertFailsWith<SettlementException>(who) { check(author) }
             assertEquals(SettlementRejection.RECEIPT_NOT_FROM_BUYER, refused.reason, who)
         }
-        assertIs<Settlement.Evidenced>(check(buyer), "and the buyer's evidences")
+        val own = assertIs<Settlement.Evidenced>(check(buyer), "and the buyer's evidences")
+        assertTrue(own.buyerChecked, "the order named its buyer")
     }
 
     /** The order asks again, so a caller that never named the buyer still cannot move it. */

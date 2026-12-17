@@ -449,6 +449,7 @@ internal object JsFlowFixtures {
                         value.evidenced,
                         settlement is Settlement.Evidenced,
                     ),
+                    JsBoundaryFixtures.Field("buyerChecked", value.buyerChecked, settlement.buyerChecked),
                     JsBoundaryFixtures.Field(
                         "paymentHashHex",
                         value.paymentHashHex,

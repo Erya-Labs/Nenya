@@ -103,12 +103,14 @@ class SettlementStructureTest {
          * answer in the shape §8.4's wording rules out. Same reading as §9.1's rule on the payment
          * question one test down.
          *
-         * The one permitted entry is a vocabulary question and not an evidence one: §9.4 asks
+         * The first permitted entry is a vocabulary question and not an evidence one: §9.4 asks
          * whether a *rail* has a verification rule at all, which is a fact about NENYA-1 v1 and
-         * not about any order.
+         * not about any order. The second, since revision `1.18`, says whether the receipt's sender
+         * was asked about. It only ever takes trust away: a wrong sender is a refusal and no flag.
          */
         val BOOLEAN_RETURNS_PERMITTED: Set<String> = setOf(
             "PaymentMedium.getHasVerificationRule",
+            "Settlement.getBuyerChecked",
         )
 
         /** The published members whose answer **is** §8.4's, pinned for the same reason. */
@@ -131,6 +133,7 @@ class SettlementStructureTest {
             // §9.2's buyer, named by the app off the proposal it holds and compared with the receipt's
             // seal. It can only refuse a receipt: no value of it makes one count that would not.
             "Settlement\$Companion.verify",
+            "Settlement\$Companion.verifyFeeReceipt",
             "PaymentRequest.<init>",               // §8.6's fee-recipient pubkey, already validated
             "PaymentReceipt.<init>",               // §9.2's medium reference, compared and not read
             // `internal` members: Kotlin publishes them to the JVM, so the sweep sees them even
@@ -699,8 +702,9 @@ class SettlementStructureTest {
     }
 
     /**
-     * The same, for §9.2 check 6's path: the three operands above, plus the two the check needs —
-     * this implementation's own order (§8.5) and §8.4's ordered sequence of points.
+     * The same, for §9.2 check 6's path: the operands above, plus the two the check needs —
+     * this implementation's own order (§8.5) and §8.4's ordered sequence of points. The `String` is the
+     * buyer's key again, for an order that records none.
      *
      * Pinned as an **order** type and not as a status token, which is the whole of §8.5's third of
      * check 6: `Order` is producible only by `OrderMachine`, so the state this reads is one this
@@ -727,13 +731,14 @@ class SettlementStructureTest {
                 PaymentRequestStore::class.java.typeName,
                 Order::class.java.typeName,
                 "java.util.List<$PACKAGE.FeeTermSighting>",
+                String::class.java.typeName,
             ),
             verify.genericParameterTypes.map { it.typeName },
             "anything else on this parameter list is something a counterparty could say",
         )
         assertEquals(
             "java.util.List<${PACKAGE}.FeeTermSighting>",
-            verify.genericParameterTypes.last().typeName,
+            verify.genericParameterTypes[3].typeName,
             "§8.4 compares a **sequence** of points; a pair would pass every single-comparison " +
                 "test and miss a divergence at the acceptance",
         )

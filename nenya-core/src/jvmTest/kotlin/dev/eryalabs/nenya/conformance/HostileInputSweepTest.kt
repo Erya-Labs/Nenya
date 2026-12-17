@@ -999,6 +999,21 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
                     }
                 }
             },
+            MoneyTarget("Settlement\$Companion.verifyFeeReceipt") { m ->
+                val messages = OrderFixtures.messages(OrderFixtures.ORDER_INDEX, stream = 0)
+                m.values.map { v ->
+                    {
+                        dev.eryalabs.nenya.settlement.Settlement.verifyFeeReceipt(
+                            messages.receipt(Payee.FEE),
+                            messages.store,
+                            orders.getValue(OrderState.AWAITING_PAYMENT),
+                            messages.earlierPoints,
+                            v,
+                        )
+                        Unit
+                    }
+                }
+            },
         ) +
             // §19's review package: the preimage check, and the keys, salts, statements and reviews a
             // counterparty or a relay hands a client, swept through `ReviewSweepCalls`, whose own file

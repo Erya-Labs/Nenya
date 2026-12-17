@@ -42,8 +42,9 @@ import kotlin.js.JsExport
  *
  * [JsSettlementResult.ok] says the call produced a `Settlement`, which includes §9.4's
  * `Unverified` — a `bitcoin` or `ecash` receipt is a conformant message that evidences **nothing**.
- * [JsSettlement.evidenced] is the field that says whether §9.2's evidence exists, and
- * [JsSettlement.checksNotPerformedHere] is what names the gap. Both are the library's answers.
+ * [JsSettlement.evidenced] is the field that says whether §9.2's evidence exists,
+ * [JsSettlement.buyerChecked] whether the buyer is known to have sealed it, and
+ * [JsSettlement.checksNotPerformedHere] which numbered checks are missing. All are the library's answers.
  *
  * @param receipt the `kind:17` rumor as [open] handed it back. A `kind:14` chat is the one kind
  *   `PaymentReceipt.decode`'s parameter type excludes; see [JsCrossing.NOT_A_BOUND_RUMOR]. A
@@ -58,9 +59,11 @@ import kotlin.js.JsExport
  *   up, which is what stops a receipt from another thread moving an order.
  * @param buyerPubkey the order's buyer, as 64 hex characters — the `author` [open] gave for the
  *   proposal. A receipt another key sealed is refused `RECEIPT_NOT_FROM_BUYER`: a payee can write a
- *   receipt for its own invoice without being paid (§9.2). Pass it wherever the page knows it.
- *   [stepOrder] and [buildReleaseAfterPayment] check the same thing again; a page that counts a
- *   receipt in any other way and left this out has not checked it.
+ *   receipt for its own invoice without being paid (§9.2). Pass it wherever the page knows it. Left
+ *   out, the answer's [JsSettlement.buyerChecked] is false: nobody asked who sealed the receipt.
+ *   [buildReleaseAfterPayment] asks again, and [stepOrder] does for an order started with
+ *   [openOrderFromProposal]. An order started with [openOrder] records no buyer, so for it this is
+ *   the only check.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -106,6 +109,8 @@ public fun verifySettlement(
  *   than a smaller comparison: this receipt's own point is appended by the library and not taken
  *   from here, so without that requirement an empty array would have the receipt compared against
  *   itself and agree.
+ * @param buyerPubkey the order's buyer, as in [verifySettlement]. Needed only for an order started
+ *   with [openOrder], which records none; one from [openOrderFromProposal] is asked itself.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -114,6 +119,7 @@ public fun verifyFeeReceipt(
     store: JsPaymentRequestStore,
     order: JsOrder,
     earlierPoints: Array<JsFeeTermSighting> = emptyArray(),
+    buyerPubkey: String? = null,
 ): JsSettlementResult = jsGuarded({ JsSettlementResult(null, it) }) {
     JsSettlementResult(
         Settlement.verifyFeeReceipt(
@@ -121,6 +127,7 @@ public fun verifyFeeReceipt(
             store = store.asPaymentRequestStore(),
             order = order.order,
             earlierPoints = earlierPoints.map { it.asFeeTermSighting() },
+            buyer = buyerPubkey,
         ),
         null,
     )
@@ -369,6 +376,14 @@ public class JsSettlement internal constructor(internal val settlement: Settleme
     public val evidenced: Boolean get() = settlement is Settlement.Evidenced
 
     /**
+     * True when the receipt's seal was compared with the order's buyer and is the buyer's (§9.2).
+     *
+     * False when nobody said who the buyer is: the receipt may then be the payee's own, and counts
+     * for nothing on this answer alone. [checksNotPerformedHere] does not name this.
+     */
+    public val buyerChecked: Boolean get() = settlement.buyerChecked
+
+    /**
      * §9.2 check 3's operand: the 256-bit `p` field of the **stored** BOLT-11 invoice, as 64
      * lowercase hex characters — or `null` on an `Unverified`, which parsed no invoice.
      */
@@ -381,7 +396,8 @@ public class JsSettlement internal constructor(internal val settlement: Settleme
 
     /**
      * The §9.2 checks this library did **not** perform, which the page must perform or account for
-     * before treating the payment as fully verified (§17).
+     * before treating the payment as fully verified (§17). Who sealed the receipt is
+     * [buyerChecked]'s question and is not named here.
      *
      * **Empty is a reachable answer and it is the point of the whole settlement path** — and a page
      * reading emptiness as a warrant that a payment settled has still read §9.1 backwards: the

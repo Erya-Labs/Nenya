@@ -3,8 +3,10 @@ package dev.eryalabs.nenya.js
 import dev.eryalabs.nenya.channel.AttributedRumor
 import dev.eryalabs.nenya.channel.ChannelFixtures
 import dev.eryalabs.nenya.order.Order
+import dev.eryalabs.nenya.order.OrderEvent
 import dev.eryalabs.nenya.order.OrderFixtures
 import dev.eryalabs.nenya.order.OrderState
+import dev.eryalabs.nenya.order.Party
 import dev.eryalabs.nenya.payment.Payee
 import dev.eryalabs.nenya.settlement.PaymentReceipt
 import dev.eryalabs.nenya.settlement.PaymentRequestStore
@@ -16,6 +18,7 @@ import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -198,6 +201,45 @@ class JsSettlementEqualityTest {
                 val counts = named == null || author == buyer
                 assertEquals(counts, crossed.ok)
                 if (!counts) assertEquals(SettlementRejection.RECEIPT_NOT_FROM_BUYER.name, crossed.reason)
+                if (counts) assertEquals(named != null, crossed.settlement?.buyerChecked, "and it says so when nobody asked")
+            }
+        }
+    }
+
+    /**
+     * The same rule for the fee's receipt on an order opened from typed values, which records no buyer:
+     * `buyerPubkey` is then the only thing the seal can be compared with.
+     */
+    @Test
+    @JsName("verifyFeeReceipt_crosses_the_sender_rule_for_an_order_that_records_no_buyer")
+    fun `verifyFeeReceipt crosses the sender rule for an order that records no buyer`() {
+        val index = OrderFixtures.ORDER_INDEX
+        val messages = OrderFixtures.messages(index, stream = 0)
+        val machine = OrderFixtures.machineBeforeDeadlines()
+        val chain = OrderFixtures.chain()
+        var order = machine.open(OrderEvent.Proposal(OrderFixtures.ORDER_ID, OrderFixtures.TERMS))
+        for (event in listOf(
+            OrderEvent.AcceptanceReceived(chain.accepted),
+            OrderEvent.DeliveryCommitted(OrderFixtures.blob.commitment, Party.PROVIDER),
+            OrderEvent.PaymentRequestsReceived(chain.requests),
+        )) {
+            order = OrderFixtures.advanced(machine, order, event)
+        }
+        assertNull(order.buyer, "or the order would answer it")
+        val buyer = SettlementFixtures.buyer(index)
+        for (author in listOf(buyer, SettlementFixtures.feeRecipient(index))) {
+            for (named in listOf(buyer, null)) {
+                val crossed = feeReceiptBothWays(
+                    "a fee receipt sealed by $author, the buyer named as $named",
+                    messages.receiptRumor(Payee.FEE, author),
+                    messages,
+                    order,
+                    buyer = named,
+                )
+                val counts = named == null || author == buyer
+                assertEquals(counts, crossed.ok)
+                if (!counts) assertEquals(SettlementRejection.RECEIPT_NOT_FROM_BUYER.name, crossed.reason)
+                if (counts) assertEquals(named != null, crossed.settlement?.buyerChecked)
             }
         }
     }
@@ -294,6 +336,7 @@ class JsSettlementEqualityTest {
         messages: OrderFixtures.Messages,
         order: Order,
         earlierPoints: List<dev.eryalabs.nenya.settlement.FeeTermSighting> = messages.earlierPoints,
+        buyer: String? = null,
     ): JsSettlementResult {
         val expected = JsFlowFixtures.settlementAnswerOf {
             Settlement.verifyFeeReceipt(
@@ -301,6 +344,7 @@ class JsSettlementEqualityTest {
                 messages.store,
                 order,
                 earlierPoints,
+                buyer,
             )
         }
         val crossed = verifyFeeReceipt(
@@ -308,6 +352,7 @@ class JsSettlementEqualityTest {
             store = JsFlowFixtures.crossed(messages.store),
             order = JsOrder(order),
             earlierPoints = earlierPoints.map { JsFlowFixtures.crossed(it) }.toTypedArray(),
+            buyerPubkey = buyer,
         )
         JsFlowFixtures.assertSameSettlement(crossed, expected, what)
         return crossed

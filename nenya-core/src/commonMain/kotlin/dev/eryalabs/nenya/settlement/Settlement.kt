@@ -243,11 +243,21 @@ public sealed interface Settlement {
      * The key the receipt's seal was signed by, lowercase (§7.2) — [PaymentReceipt.sender].
      *
      * §9.2 counts a receipt only from the order's buyer. `OrderMachine` compares this with
-     * [Order.buyer] and [PaymentWriter.release] with the party the release is addressed to, so a
-     * caller that gave [verify] no buyer is still held to the rule there. **It is never printed**
-     * (§12 items 2 and 11).
+     * [Order.buyer], on an order that records one, and [PaymentWriter.release] with the party the
+     * release is addressed to. An order opened from typed values records no buyer, so there the buyer
+     * given to [verify] is the only check. **It is never printed** (§12 items 2 and 11).
      */
     public val sender: String
+
+    /**
+     * True when [sender] was compared with the order's buyer to produce this value, and is the buyer.
+     *
+     * The sender is no [PaymentCheck], so [checksNotPerformedHere] does not name it: this field does.
+     * False means that no buyer was named and, at [verifyFeeReceipt], that the order records none
+     * either. Such a receipt may have been written by its own payee and counts for nothing until the
+     * caller has compared [sender] itself (§9.2, revision `1.18`).
+     */
+    public val buyerChecked: Boolean
 
     /**
      * The §9.2 checks performed to produce this value, on this path.
@@ -260,7 +270,8 @@ public sealed interface Settlement {
 
     /**
      * The §9.2 checks this library did **not** perform, which the caller must perform or account
-     * for before treating the payment as fully verified (§17).
+     * for before treating the payment as fully verified (§17). Who sealed the receipt is not one of
+     * them and is not named here: see [buyerChecked].
      *
      * **Empty is now a reachable answer, and it is the point of the whole settlement path.** A
      * provider [Evidenced] from [verify], and a fee [Evidenced] from [verifyFeeReceipt], performed
@@ -442,8 +453,9 @@ public sealed interface Settlement {
          *   characters — or `null` when the caller does not know it. §9.2 counts a receipt only from
          *   that key: the payee makes its own preimage, so it can write a receipt for its own invoice
          *   that passes all six checks. A caller that knows the buyer names it here. One that leaves
-         *   it out MUST compare [Settlement.sender] itself, or hand the result to `OrderMachine` or
-         *   [PaymentWriter.release], which do.
+         *   it out is answered with [Settlement.buyerChecked] false and MUST compare
+         *   [Settlement.sender] itself, or hand the result to [PaymentWriter.release] or to an order
+         *   that records its buyer, which do.
          * @throws SettlementException [SettlementRejection.RECEIPT_NOT_FROM_BUYER] when [buyer] is
          *   named and did not seal the receipt;
          *   [SettlementRejection.NO_STORED_REQUEST] when no request was
@@ -470,13 +482,13 @@ public sealed interface Settlement {
             // because the second is what the compiler needs and the first is what the rule is.
             val preimage = receipt.preimage
             if (!receipt.medium.hasVerificationRule || preimage == null) {
-                return NoRule(receipt, applicable(receipt.payee))
+                return NoRule(receipt, applicable(receipt.payee), buyerChecked = buyer != null)
             }
             val stored = checkInvoiceIdentity(receipt, store)
             // One parse, and check 3's operand comes out of it. See this function's note.
             val invoice = checkedInvoice(stored, expectedAmount(receipt.payee, split))
             val payment = VerifiedPayment.verify(receipt.payee, invoice.paymentHash, preimage)
-            return PreimageAndInvoice(receipt, payment, alsoPerformed = emptySet())
+            return PreimageAndInvoice(receipt, payment, emptySet(), buyerChecked = buyer != null)
         }
 
         /** §9.2: a receipt counts only from the order's buyer. A `null` [buyer] is one nobody named. */
@@ -514,8 +526,9 @@ public sealed interface Settlement {
          *    `paid`, `released` or `settled`, read from T7's [Order] and never from a
          *    `["status", ...]` token a counterparty chose (§9.1, §11.1, STOP RULE 12).
          *
-         * The receipt's own seal is the buyer's, and where [order] records its buyer this function
-         * compares the two ([SettlementRejection.RECEIPT_NOT_FROM_BUYER]).
+         * The receipt's own seal is the buyer's, and this function compares it with the buyer [order]
+         * records and with [buyer], whichever there are ([SettlementRejection.RECEIPT_NOT_FROM_BUYER]).
+         * With neither, [Settlement.buyerChecked] on the answer is false.
          *
          * ### Which seal §8.7 is about, stated rather than absorbed
          *
@@ -591,10 +604,12 @@ public sealed interface Settlement {
          *   list would have the receipt compared against itself and agree. A comparison against
          *   the proposal alone passes every single-comparison test and is exactly what §8.4's four
          *   points exist to prevent, which is why this is a sequence and not a pair.
+         * @param buyer the order's buyer, as in [verify], for an [order] opened from typed values,
+         *   which records none. An order opened from the buyer's `type=1` needs no name here.
          * @throws SettlementException [SettlementRejection.PAYEE_IS_NOT_FEE] for a provider
          *   receipt — check 6 does not apply to one at all;
-         *   [SettlementRejection.RECEIPT_NOT_FROM_BUYER] when [order] records a buyer and another
-         *   key sealed the receipt;
+         *   [SettlementRejection.RECEIPT_NOT_FROM_BUYER] when [order] records a buyer, or [buyer] is
+         *   named, and another key sealed the receipt;
          *   [SettlementRejection.FEE_TERM_POINT_MISSING] when a §8.4 point this receipt cannot
          *   have existed without is not among [earlierPoints];
          *   [SettlementRejection.PAYEE_NOT_REQUIRED] when the order's expected fee is `0`, because
@@ -610,6 +625,7 @@ public sealed interface Settlement {
             store: PaymentRequestStore,
             order: Order,
             earlierPoints: List<FeeTermSighting>,
+            buyer: String? = null,
         ): Settlement {
             if (receipt.payee != Payee.FEE) {
                 throw SettlementException(
@@ -623,6 +639,8 @@ public sealed interface Settlement {
                 )
             }
             checkSealedByBuyer(receipt, order.buyer)
+            checkSealedByBuyer(receipt, buyer)
+            val buyerChecked = order.buyer != null || buyer != null
             // §9.4 first, exactly as `verify` does it and for the same reason: a rail NENYA-1 v1
             // defines no verification rule for evidences nothing, and a result that claimed check
             // 6 had been performed against one would be work recorded against a payment this
@@ -631,7 +649,7 @@ public sealed interface Settlement {
             // statement that this receipt evidences nothing, which is not an acceptance.
             val preimage = receipt.preimage
             if (!receipt.medium.hasVerificationRule || preimage == null) {
-                return NoRule(receipt, applicable(receipt.payee))
+                return NoRule(receipt, applicable(receipt.payee), buyerChecked)
             }
             // §8.4's points are a message order, and the ones that must already exist are required
             // here rather than trusted. Without this a caller handing in nothing would have the
@@ -684,7 +702,7 @@ public sealed interface Settlement {
             // against another's.
             val invoice = checkedInvoice(identified, expectedAmount(receipt.payee, order.terms.split))
             val payment = VerifiedPayment.verify(receipt.payee, invoice.paymentHash, preimage)
-            return PreimageAndInvoice(receipt, payment, alsoPerformed = CHECK_SIX)
+            return PreimageAndInvoice(receipt, payment, CHECK_SIX, buyerChecked)
         }
 
         /**
@@ -1112,6 +1130,7 @@ public sealed interface Settlement {
              * than listing it is that one place decides.
              */
             alsoPerformed: Set<PaymentCheck>,
+            override val buyerChecked: Boolean,
         ) : Evidenced {
 
             override val order: OrderId = receipt.order
@@ -1154,6 +1173,7 @@ public sealed interface Settlement {
         private class NoRule(
             receipt: PaymentReceipt,
             override val checksNotPerformedHere: Set<PaymentCheck>,
+            override val buyerChecked: Boolean,
         ) : Unverified {
 
             override val order: OrderId = receipt.order
