@@ -166,7 +166,7 @@ internal object JsFlowFixtures {
         freshSigner = ephemeral?.let { signers -> { provided(signers.fresh())?.let { crossed(it) } } },
     )
 
-    /** [store] as the two functions [JsPaymentRequestStore] takes. */
+    /** [store] as the `find` function [JsPaymentRequestStore] takes. */
     fun crossed(store: PaymentRequestStore): JsPaymentRequestStore = JsPaymentRequestStore(
         find = { orderIdHex, payeeToken ->
             store.find(
@@ -197,6 +197,7 @@ internal object JsFlowFixtures {
         val seam: JsPaymentRequestStore = JsPaymentRequestStore(
             find = { orderIdHex, payeeToken -> records[key(orderIdHex, payeeToken)] },
             store = { record -> records[key(record.orderIdHex, record.payee)] = record },
+            remove = { orderIdHex, payeeToken -> records.remove(key(orderIdHex, payeeToken)) },
         )
 
         /** How many records the page is holding. */

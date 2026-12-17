@@ -62,8 +62,8 @@ import kotlin.js.JsExport
  *   receipt for its own invoice without being paid (§9.2). Pass it wherever the page knows it. Left
  *   out, the answer's [JsSettlement.buyerChecked] is false: nobody asked who sealed the receipt.
  *   [buildReleaseAfterPayment] asks again, and [stepOrder] does for an order started with
- *   [openOrderFromProposal]. An order started with [openOrder] records no buyer, so for it this is
- *   the only check.
+ *   [openOrderFromProposal]. An order started with [openOrder] records no buyer, and [stepOrder]
+ *   refuses a receipt on it that was verified with no buyer named: `RECEIPT_SENDER_NOT_CHECKED`.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -110,7 +110,8 @@ public fun verifySettlement(
  *   from here, so without that requirement an empty array would have the receipt compared against
  *   itself and agree.
  * @param buyerPubkey the order's buyer, as in [verifySettlement]. Needed only for an order started
- *   with [openOrder], which records none; one from [openOrderFromProposal] is asked itself.
+ *   with [openOrder], which records none: without it [recordFeeReceipt] refuses the answer. An order
+ *   from [openOrderFromProposal] is asked itself.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -149,9 +150,11 @@ public fun verifyFeeReceipt(
  * every one of those refusals is reached here by the call a JVM caller makes: §8.6's provider
  * sender rule, §8.7's fee sealing key through `Settlement.checkFeePaymentRequest`, Appendix C's
  * parser, §9.2 check 4's amount, check 5's expiry against the clock reading taken at this moment,
- * and §8.6's two uniqueness rules. The clock is read inside that call and an unavailable one
- * refuses `CLOCK_UNAVAILABLE` rather than storing a request against a fabricated time. This
- * function decides none of it.
+ * and §8.6's two uniqueness rules. The one record it drops is a fee request whose invoice has the
+ * payment hash of the provider's request: the fee's gives way, through
+ * [JsPaymentRequestStore.remove]. The clock is read inside that call and an unavailable one refuses
+ * `CLOCK_UNAVAILABLE` rather than storing a request against a fabricated time. This function decides
+ * none of it.
  *
  * ### Why the acceptance is three arguments and not a `JsOrder`
  *
@@ -179,6 +182,9 @@ public fun verifyFeeReceipt(
  *   refusal rather than a convenience: `checkFeePaymentRequest` requires the proposal and the
  *   acceptance to be among them, so a page naming none has its fee request rejected
  *   `FEE_TERM_POINT_MISSING` rather than stored unchecked.
+ * @param order this library's own order, read for one thing: whether a fee receipt was recorded for a
+ *   fee request that would have to give way to this one (§8.6). Pass it wherever the page keeps one.
+ *   With `null` nothing is known of such a receipt and the fee request gives way.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -190,6 +196,7 @@ public fun acceptPaymentRequest(
     store: JsPaymentRequestStore,
     environment: JsEnvironment = JsEnvironment(),
     earlierPoints: Array<JsFeeTermSighting> = emptyArray(),
+    order: JsOrder? = null,
 ): JsAcceptedRequestResult = jsGuarded({ JsAcceptedRequestResult(null, it) }) {
     val acceptance = crossedAcceptance(
         proposalRumor = proposalRumor,
@@ -207,6 +214,7 @@ public fun acceptPaymentRequest(
             into = store.asPaymentRequestStore(),
             clock = environment.asClock(),
             feeTermPoints = earlierPoints.map { it.asFeeTermSighting() },
+            order = order?.order,
         ),
         null,
     )
@@ -379,7 +387,8 @@ public class JsSettlement internal constructor(internal val settlement: Settleme
      * True when the receipt's seal was compared with the order's buyer and is the buyer's (§9.2).
      *
      * False when nobody said who the buyer is: the receipt may then be the payee's own, and counts
-     * for nothing on this answer alone. [checksNotPerformedHere] does not name this.
+     * for nothing on this answer alone. An order that records no buyer refuses it
+     * (`RECEIPT_SENDER_NOT_CHECKED`). [checksNotPerformedHere] does not name this.
      */
     public val buyerChecked: Boolean get() = settlement.buyerChecked
 
@@ -554,7 +563,7 @@ public class JsAcceptedRequestResult internal constructor(
 }
 
 /**
- * The page's `type=2` persistence, supplied as two functions.
+ * The page's `type=2` persistence, supplied as three functions.
  *
  * ### Functions and not an interface, on T42's terms
  *
@@ -599,6 +608,17 @@ public class JsPaymentRequestStore public constructor(
      * one. It is here so the seam is whole, on the terms [JsAcceptedRequest] records.
      */
     public val store: ((JsAcceptedRequest) -> Unit)? = null,
+
+    /**
+     * Drop the record stored for `(orderIdHex, payeeToken)`, so that [find] answers `null` for it.
+     *
+     * Called by [acceptPaymentRequest] in one case: a fee request is held whose invoice has the payment
+     * hash of the provider's request now offered. §8.6 refuses the fee recipient's of the two,
+     * whichever came first. A page that keeps the record anywhere else drops it there too. Without this
+     * function the provider's request is refused `INVOICE_STORED_FOR_OTHER_PAYEE` as long as the fee's
+     * is held, and a fee recipient that copies a payment hash can keep the order from being paid.
+     */
+    public val remove: ((String, String) -> Unit)? = null,
 ) {
 
     /** Names no function, no invoice and no key (§12 item 11, STOP RULE 14). */
@@ -709,6 +729,11 @@ private class CrossedPaymentRequestStore(private val js: JsPaymentRequestStore) 
     override fun find(order: OrderId, payee: Payee): AcceptedPaymentRequest? {
         val find = js.find ?: return null
         return find(order.toHex(), payee.token)?.accepted
+    }
+
+    /** Asks the page to drop the record. Whether it did is read off [find] by the library. */
+    override fun remove(order: OrderId, payee: Payee) {
+        js.remove?.invoke(order.toHex(), payee.token)
     }
 
     /** Names no record (§12 item 11). */

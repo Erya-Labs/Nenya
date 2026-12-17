@@ -6,6 +6,10 @@ import dev.eryalabs.nenya.channel.ProposalFixtures
 import dev.eryalabs.nenya.money.FeeSplit
 import dev.eryalabs.nenya.money.FeeTerm
 import dev.eryalabs.nenya.money.Msat
+import dev.eryalabs.nenya.order.Order
+import dev.eryalabs.nenya.order.OrderFixtures
+import dev.eryalabs.nenya.order.OrderOutcome
+import dev.eryalabs.nenya.order.OrderState
 import dev.eryalabs.nenya.payment.Payee
 import dev.eryalabs.nenya.payment.PaymentFixtures
 import dev.eryalabs.nenya.seam.FakeClock
@@ -14,6 +18,7 @@ import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -22,7 +27,8 @@ import kotlin.test.assertTrue
 /**
  * §8.6's revision `1.5` rules about what may be **stored**: who sealed it, that it is the first for
  * its `(order, payee)` pair, that its invoice is not already one of this order's, and that it is
- * one §9.2 checks 4 and 5 would not later reject.
+ * one §9.2 checks 4 and 5 would not later reject. Since revision `1.18` the fee's request is the one
+ * refused where two have one payment hash, whichever came first.
  *
  * ### The two gaps this closes, and what each attack actually looked like
  *
@@ -371,7 +377,8 @@ class RequestStorageTest {
 
     /**
      * The test program's own cheat, inverted: one bill sent as both the provider's and the fee
-     * recipient's is refused at the second request, in **either** order, and the first record survives.
+     * recipient's. The fee recipient's is refused, in **either** order of arrival, and the provider's
+     * stands.
      *
      * Nenya stored it twice without comment and caught the trick only when the two payment proofs
      * arrived — which is after the buyer has paid. §8.6's non-custodial rule is what it breaks:
@@ -404,36 +411,47 @@ class RequestStorageTest {
         val order = SettlementFixtures.acceptedFor(split)
         val shared = SettlementFixtures.invoice(PaymentFixtures.preimageHex(1).single(), split.price)
 
+        assertTheFeesIsRefused(sameBill(Payee.PROVIDER, shared, split), sameBill(Payee.FEE, shared, split), order)
+    }
+
+    /**
+     * [providers] and [fees], two requests with one payment hash, in both orders of arrival: the provider's
+     * is the one held at the end, each time.
+     */
+    private fun assertTheFeesIsRefused(
+        providers: PaymentRequest,
+        fees: PaymentRequest,
+        order: SettlementFixtures.Accepted,
+    ) {
+        val id = order.acceptance.order
         for (first in Payee.entries) {
-            val second = if (first == Payee.PROVIDER) Payee.FEE else Payee.PROVIDER
             val store = PaymentRequestStore.inMemory()
-            val kept = SettlementFixtures.accept(sameBill(first, shared, split), store, clock(), order)
+            if (first == Payee.FEE) {
+                val early = SettlementFixtures.accept(fees, store, clock(), order)
+                assertSame(early, store.find(id, Payee.FEE), "nothing is wrong with it while it is alone")
+            }
+            val kept = SettlementFixtures.accept(providers, store, clock(), order)
+            assertSame(kept, store.find(id, Payee.PROVIDER), "$first first: the provider's is accepted")
+            assertNull(store.find(id, Payee.FEE), "$first first: and the fee's is not held beside it")
 
             val refused = assertFailsWith<SettlementException>("$first first") {
-                SettlementFixtures.accept(sameBill(second, shared, split), store, clock(), order)
+                SettlementFixtures.accept(fees, store, clock(), order)
             }
-
-            assertEquals(
-                SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE,
-                refused.reason,
-                "$first first",
-            )
+            assertEquals(SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE, refused.reason, "$first first")
             assertEquals(SettlementVocabulary.PAYMENT, refused.tag, "$first first")
-            assertSame(kept, store.find(order.acceptance.order, first), "$first first: untouched")
-            assertNull(
-                store.find(order.acceptance.order, second),
-                "$first first: and no second record was written on the way to the refusal",
-            )
+            assertSame(kept, store.find(id, Payee.PROVIDER), "$first first: untouched")
+            assertNull(store.find(id, Payee.FEE), "$first first: nothing written on the way to the refusal")
         }
     }
 
     /**
      * §8.6, revision `1.18`: two different invoices, each for exactly what its payee is owed, with
-     * one payment hash. The second to arrive is refused, whichever payee it is for, and the first
-     * record is untouched. A buyer that paid the first could never pay the second.
+     * one payment hash. The fee's is refused, whichever arrived first. Were it the second to arrive, a
+     * fee recipient that had learnt the provider's payment hash could bill with it early, and the
+     * provider's own bill would be the one refused.
      *
      * The invoice strings and the amounts differ, so neither the old byte comparison nor check 4
-     * sees anything wrong. With a payment hash of its own the same second bill is stored.
+     * sees anything wrong. With a payment hash of its own the same fee bill is stored.
      */
     @JsName("a_fee_invoice_with_the_provider_invoice_s_payment_hash_is_refused_in_either_order")
     @Test
@@ -448,21 +466,90 @@ class RequestStorageTest {
             split.term.basisPoints,
         )
 
+        assertTheFeesIsRefused(bill(Payee.PROVIDER, preimages[0]), bill(Payee.FEE, preimages[0]), order)
+
         for (first in Payee.entries) {
             val second = if (first == Payee.PROVIDER) Payee.FEE else Payee.PROVIDER
             val store = PaymentRequestStore.inMemory()
             val kept = SettlementFixtures.accept(bill(first, preimages[0]), store, clock(), order)
-
-            val refused = assertFailsWith<SettlementException>("$first first") {
-                SettlementFixtures.accept(bill(second, preimages[0]), store, clock(), order)
-            }
-            assertEquals(SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE, refused.reason, "$first first")
-            assertSame(kept, store.find(order.acceptance.order, first), "$first first: untouched")
-            assertNull(store.find(order.acceptance.order, second), "$first first: nothing stored for the second")
-
             val sound = SettlementFixtures.accept(bill(second, preimages[1]), store, clock(), order)
+            assertSame(kept, store.find(order.acceptance.order, first), "$first first: both stand")
             assertSame(sound, store.find(order.acceptance.order, second), "a hash of its own is stored")
         }
+    }
+
+    /**
+     * The one case in which the fee's bill stays: its payment was made and its receipt recorded, so it is
+     * the provider's that has to come with another hash. Without that receipt, or with no order to read it
+     * from, the fee's gives way.
+     */
+    @JsName("a_fee_request_whose_receipt_was_recorded_does_not_give_way")
+    @Test
+    fun `a fee request whose receipt was recorded does not give way`() {
+        val fees = OrderFixtures.messages(ORDER, OrderFixtures.PROVIDERS_PAYMENT).requests.getValue(Payee.FEE)
+        val providers = OrderFixtures.chain().paymentRequest(Payee.PROVIDER)
+        val unpaid = OrderFixtures.orders().getValue(OrderState.AWAITING_PAYMENT)
+        val receipt = OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT)
+        val paidFee = assertIs<OrderOutcome.Advanced>(
+            OrderFixtures.machineBeforeDeadlines().recordFeeReceipt(unpaid, receipt),
+        ).order
+        val chain = OrderFixtures.chain()
+
+        fun offered(order: Order?): Pair<PaymentRequestStore, () -> AcceptedPaymentRequest> {
+            val store = PaymentRequestStore.inMemory()
+            AcceptedPaymentRequest.accept(fees, chain.accepted, store, clock(), chain.signedPoints())
+            return store to { AcceptedPaymentRequest.accept(providers, chain.accepted, store, clock(), order = order) }
+        }
+
+        val (held, accept) = offered(paidFee)
+        assertEquals(
+            SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE,
+            assertFailsWith<SettlementException> { accept() }.reason,
+            "the fee was already paid with that hash",
+        )
+        assertNotNull(held.find(chain.accepted.order, Payee.FEE), "the fee's stays")
+        assertNull(held.find(chain.accepted.order, Payee.PROVIDER))
+
+        for (order in listOf(unpaid, null)) {
+            val (store, acceptIt) = offered(order)
+            assertSame(acceptIt(), store.find(chain.accepted.order, Payee.PROVIDER))
+            assertNull(store.find(chain.accepted.order, Payee.FEE), "with no fee receipt it gives way")
+        }
+
+        val another = OrderFixtures.orders(index = OrderFixtures.OTHER_ORDER_INDEX).getValue(OrderState.COMMITTED)
+        val (untouched, acceptOther) = offered(another)
+        assertEquals(
+            SettlementRejection.REQUEST_FOR_ANOTHER_ORDER,
+            assertFailsWith<SettlementException> { acceptOther() }.reason,
+            "another order's record says nothing about this fee",
+        )
+        assertNotNull(untouched.find(chain.accepted.order, Payee.FEE))
+    }
+
+    /** A store that cannot drop a record keeps the fee's, and then the provider's is refused: never both. */
+    @JsName("a_store_that_drops_nothing_never_holds_both")
+    @Test
+    fun `a store that drops nothing never holds both`() {
+        val split = SettlementFixtures.split()
+        val order = SettlementFixtures.acceptedFor(split)
+        val preimage = PaymentFixtures.preimageHex(1).single()
+        fun bill(payee: Payee) = sameBill(
+            payee,
+            SettlementFixtures.invoice(preimage, SettlementFixtures.amountFor(payee, split)),
+            split,
+            split.term.basisPoints,
+        )
+        val store = OverwritingStore()
+        val kept = SettlementFixtures.accept(bill(Payee.FEE), store, clock(), order)
+        assertEquals(
+            SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE,
+            assertFailsWith<SettlementException> {
+                SettlementFixtures.accept(bill(Payee.PROVIDER), store, clock(), order)
+            }.reason,
+        )
+        assertEquals(1, store.writes, "nothing was written for the provider")
+        assertSame(kept, store.find(order.acceptance.order, Payee.FEE))
+        assertNull(store.find(order.acceptance.order, Payee.PROVIDER))
     }
 
     /**

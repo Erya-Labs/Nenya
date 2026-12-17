@@ -1,6 +1,7 @@
 package dev.eryalabs.nenya.settlement
 
 import dev.eryalabs.nenya.channel.Acceptance
+import dev.eryalabs.nenya.order.Order
 import dev.eryalabs.nenya.payment.Payee
 import dev.eryalabs.nenya.seam.NenyaClock
 import dev.eryalabs.nenya.seam.OrderId
@@ -144,6 +145,14 @@ public sealed interface AcceptedPaymentRequest {
          *    uniqueness rules, the second over the invoices' payment hashes since revision `1.18`.
          *    Both leave every existing record exactly as it was.
          *
+         * ### The one record this function drops
+         *
+         * Where the provider's request and a fee request already held have invoices with one payment
+         * hash, §8.6 refuses the fee's, whichever came first. The fee's record is then dropped through
+         * [PaymentRequestStore.remove] and the provider's is accepted; the fee recipient may send a
+         * request of its own again. The provider's is refused instead when [order] holds a receipt for
+         * that fee request, and when [into] still holds the record after it was asked to drop it.
+         *
          * **The order is a decision and not an accident.** Who sealed the message is settled before
          * anything about its contents, because a request that is both from the wrong key and
          * over-priced is first of all not the provider's message — a caller told "wrong amount"
@@ -169,6 +178,9 @@ public sealed interface AcceptedPaymentRequest {
          *   than a convenience: [Settlement.checkFeePaymentRequest] requires the proposal and the
          *   acceptance to be among them, so a caller that names none has its fee request rejected
          *   [SettlementRejection.FEE_TERM_POINT_MISSING] rather than stored unchecked.
+         * @param order this implementation's own order, read for one thing: whether a fee receipt was
+         *   recorded for a fee request that would have to give way (§8.6). With `null` nothing is known
+         *   of one and the fee request gives way, so a caller that keeps an order passes it.
          * @return the record this function minted and handed to [into] — never the value [into]
          *   returned, which a client store chooses and which §13 does not make trustworthy.
          * @throws SettlementException [SettlementRejection.CLOCK_UNAVAILABLE] when the clock
@@ -183,6 +195,7 @@ public sealed interface AcceptedPaymentRequest {
             into: PaymentRequestStore,
             clock: NenyaClock = NenyaClock.FAIL_CLOSED,
             feeTermPoints: List<FeeTermSighting> = emptyList(),
+            order: Order? = null,
         ): AcceptedPaymentRequest {
             val reading = clock.now()
             val seconds = when (reading) {
@@ -206,15 +219,16 @@ public sealed interface AcceptedPaymentRequest {
                         "it is broken, and no acceptance moment can honestly be recorded from it",
                 )
             }
-            if (request.order != acceptance.order) {
+            if (request.order != acceptance.order || (order != null && order.id != acceptance.order)) {
                 throw SettlementException(
                     SettlementRejection.REQUEST_FOR_ANOTHER_ORDER,
                     SettlementVocabulary.ORDER,
-                    "this `type=2` names one order and the §7.6 acceptance it was offered against " +
-                        "names another. Every check below is derived from that acceptance — the " +
-                        "provider's key, §8.3's expected amount, the signed fee term — so judging " +
-                        "the request against it would compare it to terms nobody signed for it, " +
-                        "and would report each of those checks as performed",
+                    "this `type=2` names one order, and the §7.6 acceptance it was offered against, " +
+                        "or the order passed beside it, is another one's. Every check below is " +
+                        "derived from that acceptance — the provider's key, §8.3's expected amount, " +
+                        "the signed fee term — so judging the request against it would compare it " +
+                        "to terms nobody signed for it, and would report each of those checks as " +
+                        "performed",
                 )
             }
             checkSender(request, acceptance, feeTermPoints)
@@ -223,7 +237,7 @@ public sealed interface AcceptedPaymentRequest {
                 seconds,
                 Settlement.expectedAmount(request.payee, acceptance.terms.split),
             )
-            checkNotAlreadyStored(request, into)
+            checkNotAlreadyStored(request, into, order)
             val record = Record(request.order, request.payee, request.invoice, seconds, request.sender)
             into.store(record)
             // The record this function minted, and **not** whatever [into] handed back. A store is
@@ -277,17 +291,18 @@ public sealed interface AcceptedPaymentRequest {
         /**
          * §8.6's two revision `1.5` uniqueness rules, in the order the document states them.
          *
-         * Neither writes anything: both are asked of [into] before [accept] mints a record, so a
-         * refusal leaves every existing record exactly as it was — which is the whole content of
+         * Both are asked of [into] before [accept] mints a record, so a refusal leaves every existing
+         * record exactly as it was — which is the whole content of
          * [SettlementRejection.REQUEST_ALREADY_STORED], whose point is that the **first** record
-         * survives.
+         * survives. The second drops one record, the fee's that gives way to the provider's with the
+         * same payment hash, and only when nothing is left to refuse the provider's.
          *
          * The cross-payee sweep walks [Payee] rather than asking the store for a collection, and
          * that is §8.6's non-custodial rule showing through the shape: no method on
          * [PaymentRequestStore] takes or returns a collection of payees, because there is to be no
          * value anywhere in this package that names two payees of one order at once.
          */
-        private fun checkNotAlreadyStored(request: PaymentRequest, into: PaymentRequestStore) {
+        private fun checkNotAlreadyStored(request: PaymentRequest, into: PaymentRequestStore, order: Order?) {
             if (into.find(request.order, request.payee) != null) {
                 throw SettlementException(
                     SettlementRejection.REQUEST_ALREADY_STORED,
@@ -306,14 +321,19 @@ public sealed interface AcceptedPaymentRequest {
                 if (other == request.payee) continue
                 val held = into.find(request.order, other) ?: continue
                 if (Bolt11Invoice.parse(held.invoice).paymentHash != paymentHash) continue
+                // §8.6: the fee's of the two is the one refused, whichever came first.
+                if (request.payee == Payee.PROVIDER && order?.feePaymentHash != paymentHash) {
+                    into.remove(request.order, other)
+                    if (into.find(request.order, other) == null) continue
+                }
                 throw SettlementException(
                     SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE,
                     SettlementVocabulary.PAYMENT,
-                    "§8.6: an invoice with the payment hash of one already accepted for another " +
-                        "payee on the order MUST be rejected. One payment cannot settle two payees: " +
-                        "a combined bill is custody, which §1 rules out, and a buyer that has paid " +
-                        "one of two invoices sharing a hash cannot pay the other. Both records are " +
-                        "untouched",
+                    "§8.6: one payment cannot settle two payees. A combined bill is custody, which " +
+                        "§1 rules out, and a buyer that has paid one of two invoices sharing a hash " +
+                        "cannot pay the other. The fee request of the two is the one refused, and the " +
+                        "provider's only where the fee request was settled by a recorded receipt or " +
+                        "the store did not drop it. The record already held is untouched",
                 )
             }
         }
@@ -413,6 +433,20 @@ public interface PaymentRequestStore {
      */
     public fun find(order: OrderId, payee: Payee): AcceptedPaymentRequest?
 
+    /**
+     * Drop the record held for [order] and [payee], if there is one.
+     *
+     * Called by [AcceptedPaymentRequest.accept] in §8.6's one case and nowhere else: a fee request
+     * gives way to the provider's request with the same payment hash. [accept][AcceptedPaymentRequest.accept]
+     * asks [find] afterwards and does not take this function's word for it.
+     *
+     * The body here does nothing, for a store written before revision `1.18`. With it, the provider's
+     * request is refused [SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE] as long as the fee's is
+     * held, so a fee recipient that copies the provider's payment hash can keep the order from being
+     * paid. A store for real orders implements this.
+     */
+    public fun remove(order: OrderId, payee: Payee) {}
+
     public companion object {
 
         /**
@@ -466,6 +500,10 @@ private class InMemoryPaymentRequestStore : PaymentRequestStore {
     }
 
     override fun find(order: OrderId, payee: Payee): AcceptedPaymentRequest? = records[Key(order, payee)]
+
+    override fun remove(order: OrderId, payee: Payee) {
+        records.remove(Key(order, payee))
+    }
 
     /**
      * Names how many records are held and nothing about any of them.
