@@ -115,7 +115,8 @@ A fee exists only as a signed term: `["fee", "<bps>", "<recipient>"]`, or `["fee
 fee. A proposal without a `fee` tag means zero fee. The protocol range is 0 to 10000 bps. A client
 can apply a lower local limit, reported as that limit and not as a protocol error. Above 500 bps,
 the user confirms the fee explicitly. The term is byte-identical on the proposal, the acceptance,
-the fee payment request and the fee receipt; any divergence aborts the order.
+the fee payment request and the fee receipt. A message that diverges is rejected, and the order is
+aborted unless its fee payment request is already accepted.
 
 The buyer pays two invoices, never one invoice that a party splits: the provider's, for exactly
 the price, and the fee recipient's, for exactly the fee, sealed by the fee recipient's own key and

@@ -30,7 +30,7 @@ public enum class Payee(
     public companion object {
 
         /**
-         * The payees a payment is **required** to, per §9.2's "which payees are required" clause: a
+         * The payees a payment is **required** to, per §8.3 and §11.1's `awaiting_payment` row: a
          * payee is required when the terms name it **and** its expected amount is non-zero. The
          * buyer's order waits at `committed` for a payment request from each. It becomes `paid` on
          * the provider's receipt alone, as a provider's release does (§9.2).

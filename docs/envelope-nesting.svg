@@ -23,7 +23,7 @@
   <text x="116" y="210" fill="#f5b942" font-size="12">or compared (&#167;7.2)</text>
   <text x="116" y="232" fill="#9aa0b8" font-size="12">sig<tspan fill="#eef0f8"> &#8212; by key A; does not affect attribution</tspan></text>
   <text x="116" y="252" fill="#9aa0b8" font-size="12">created_at<tspan fill="#eef0f8"> &#8212; in [now &#8722; 172 800, now]</tspan></text>
-  <text x="116" y="272" fill="#9aa0b8" font-size="12">tags<tspan fill="#eef0f8"> &#8212; exactly one ["p", recipient, relay]</tspan></text>
+  <text x="116" y="272" fill="#9aa0b8" font-size="12">tags<tspan fill="#eef0f8"> &#8212; one ["p", recipient, relay], no expiration</tspan></text>
   <text x="116" y="292" fill="#9aa0b8" font-size="12">content<tspan fill="#eef0f8"> &#8212; NIP-44 &#183; &#8804; 87 472 base64 chars</tspan></text>
 
   <!-- seal -->
@@ -100,7 +100,7 @@
 
   <circle cx="682" cy="332" r="9" fill="#2b2f44"/>
   <text x="682" y="336" fill="#eef0f8" font-size="12" text-anchor="middle">3</text>
-  <text x="698" y="336" fill="#eef0f8" font-size="12">Exactly one p = the reader&#8217;s key</text>
+  <text x="698" y="336" fill="#eef0f8" font-size="12">One p = the reader&#8217;s key, no expiration</text>
   <text x="698" y="352" fill="#9aa0b8" font-size="12">rejected before any decryption</text>
 
   <!-- steps 4-9 -->

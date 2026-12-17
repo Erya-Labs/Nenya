@@ -21,8 +21,10 @@ class PaidOrderRulesTest {
     private val sentences: List<Pair<String, String>> = listOf(
         "### 7.1 " to "An accepted message keeps counting.",
         "### 7.1 " to "An implementation MUST keep the accepted messages that its orders' states rest on.",
-        "### 8.5 " to "From then on a fee receipt is accepted whenever it arrives, including once the order is " +
-            "`paid`, `released` or `settled`.",
+        "### 8.4 " to "It MUST abort the order, unless the order has accepted its fee payment request: from then on " +
+            "such a message changes nothing (§8.6, §9.2).",
+        "### 8.5 " to "From then on a fee receipt is accepted while the order is `awaiting_payment`, `paid`, " +
+            "`released` or `settled` (§9.2 check 6).",
         "### 8.6 " to "a `type=2` whose invoice has the same payment hash (Appendix C) as one accepted for another " +
             "payee on the same order MUST be rejected.",
         "### 9.2 " to "A receipt counts only when its seal (§7.2) is the order's buyer's: the key that the order's " +

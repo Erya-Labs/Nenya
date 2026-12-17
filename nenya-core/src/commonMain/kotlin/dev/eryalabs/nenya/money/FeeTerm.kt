@@ -21,7 +21,7 @@ package dev.eryalabs.nenya.money
  * OMITTED when they are zero, and validating a 64-character lowercase x-only hex key belongs to
  * the tag codec, which reads it into `TagSet.feeRecipient`; §8.1's reachability check needs a
  * relay query this library opens no socket for. [namesRecipient] records *whether* §8.1
- * requires one, which is all §8.3 and §9.2 need in order to say which payees are required.
+ * requires one, which is all §8.3 and §11.1 need in order to say which payees are required.
  *
  * §8.4's comparison does not go through this type at all, and that is the point of the omission
  * rather than a gap in it: "byte-identical" is a question about the raw tag elements, and a parsed

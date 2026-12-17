@@ -764,7 +764,7 @@ fee_msat = (price_msat / 10000) * bps + ((price_msat % 10000) * bps) / 10000
   rounded `0` triggers the zero-fee rule below. No v1 rail requires it (Appendix C, §9.4).
 - When the computed `fee_msat` is zero, no fee invoice may be sent or accepted, even with a non-zero
   `bps` (at `bps = 1` and `price_msat = 3000`, `fee_msat = 0`). "Required payee" MUST be computed
-  from the amount, not from the term (§9.2, §11.1).
+  from the amount, not from the term (§11.1, §11.2).
 
 Worked example (`price = 50 000 SAT`, `bps = 250`):
 
@@ -807,17 +807,17 @@ It is **OPTIONAL** on the bid (§6), on a `payee=provider` payment request, and 
 a `fee` tag on any of the three — but where one **is** present it MUST match, and a bid that
 carried a `fee` tag binds the bidder to that term (§6, §6.1).
 
-Any divergence at any point MUST abort the order and MUST be surfaced to the user as a terms
-mismatch, not as a transient error. An implementation MUST NOT "take the newest", "take the
-smaller", or renegotiate silently. "Byte-identical" here means what it says: `["fee","250",X]`
-and `["fee","0250",X]` diverge, and §4.4's strict decimal form is what keeps that from
-happening on write.
+A message that diverges at any point MUST be rejected, and the divergence MUST be surfaced to the
+user as a terms mismatch, not as a transient error. It MUST abort the order, unless the order has
+accepted its fee payment request: from then on such a message changes nothing (§8.6, §9.2). An
+implementation MUST NOT "take the newest", "take the smaller", or renegotiate silently.
+"Byte-identical": `["fee","250",X]` and `["fee","0250",X]` diverge, which §4.4 prevents on write.
 
 ### 8.5 Fees settle only at settlement
 
 No fee may be paid, and no fee receipt (`kind:17`, `payee=fee`) accepted, before the buyer's order
-reaches `awaiting_payment`. From then on a fee receipt is accepted whenever it arrives, including
-once the order is `paid`, `released` or `settled`. A fee payment request (`kind:16` `type=2`, `payee=fee`) is accepted
+reaches `awaiting_payment`. From then on a fee receipt is accepted while the order is
+`awaiting_payment`, `paid`, `released` or `settled` (§9.2 check 6). A fee payment request (`kind:16` `type=2`, `payee=fee`) is accepted
 only in the transition into `awaiting_payment` (§11.2). §11.3 invariant 2 tests this.
 
 ### 8.6 Two invoices, never one — the non-custodial rule
@@ -1113,7 +1113,7 @@ Canonical lowercase tokens, carried in `["status", "<value>"]` on `kind:16` `typ
 | `proposed` | buyer has sent `type=1`; nothing is agreed |
 | `accepted` | provider has accepted the terms as sent |
 | `committed` | provider has published the deliverable commitment (`type=5`) with `x` and `ox` |
-| `awaiting_payment` | every **required** payment request (`type=2`) has been received and validated against the terms — required meaning named by the terms **and** carrying a non-zero expected amount (§8.3, §9.2) |
+| `awaiting_payment` | every **required** payment request (`type=2`) has been received and validated against the terms — required meaning named by the terms **and** carrying a non-zero expected amount (§8.3) |
 | `paid` | the receipt for the provider's payment has been **verified** per §9.2; an order whose `price_msat` is `0` needs none. A fee receipt is recorded separately |
 | `released` | provider has sent the `kind:15` with the decryption key |
 | `settled` | buyer has verified `x` and `ox`. **Terminal, success.** |

@@ -167,9 +167,11 @@ These rules come from decision **P**:
   - `checkDeadlines` — `permitted`;
   - `partyOf` — `party`. An `ok` answer with no `party` (`kind` `"not_a_party"`) means the key is
     none of the three, or holds two roles at once; never fill in a party yourself;
-  - `verifySettlement` and `verifyFeeReceipt` — the answer's `settlement.evidenced`. An `ok`
-    answer can hold a receipt that proves nothing, and `settlement.checksNotPerformedHere`
-    names what was not checked. Never treat a payment as made on `ok` alone;
+  - `verifySettlement` and `verifyFeeReceipt` — the answer's `settlement.evidenced` and
+    `settlement.buyerChecked`. An `ok` answer can hold a receipt that proves nothing.
+    `settlement.checksNotPerformedHere` names which of §9.2's numbered checks were not made.
+    `settlement.buyerChecked` is false when the call was not told the buyer's key, so nobody compared
+    it with the key that sealed the receipt. Never treat a payment as made on `ok` alone;
   - `stepOrder` — the order it answers, and that order's `state`;
   - `verifySignedEvent`, `checkStatement` and `decodeReview` — `verified`. An answer whose `kind` is
     `not_checked` is `ok` and verified nothing;
@@ -326,7 +328,9 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    which the comparison skips (§8.4). Then the buyer steps the order with `payment_requests_received`,
    passing the accepted records. An invoice with the payment hash of the one already stored for the
    other payee is refused `INVOICE_STORED_FOR_OTHER_PAYEE` (§8.6): one payment can settle only one of
-   the two. Do not pay it. The wait for a fee request then goes on, and the user can cancel.
+   the two. Do not pay it. The order then still waits for a valid request from that payee, and the user
+   can cancel. A second request for a payee whose request is already stored changes nothing, whatever
+   it is refused for, a fee term that differs included (§8.4, §8.6). Do not cancel the order for it.
 
    An order whose `fee_msat` is not `0` does not pass `committed` without the fee request (§8.8).
    Pay nothing before then. The text after step 10 says what to show while the order waits.
@@ -338,7 +342,8 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    `verifySettlement` with the proposal's `terms` you kept in step 4 and the buyer's own key as
    `buyerPubkey`. A receipt counts only when the buyer sealed it (§9.2): the provider knows the
    preimage of its own invoice before anybody pays it, so one sealed by any other key is refused
-   `RECEIPT_NOT_FROM_BUYER`. Read `settlement.evidenced` on the answer, not `ok`. Then the buyer steps the
+   `RECEIPT_NOT_FROM_BUYER`. Without `buyerPubkey` nothing is compared, and `settlement.buyerChecked` is
+   false. Read `settlement.evidenced` on the answer, not `ok`. Then the buyer steps the
    order with `receipts_verified`, passing that settlement alone, as soon as it has it. The order enters
    `paid` on the provider's receipt and does not wait for the fee's (§11.2). Read `stepOrder`'s answer
    rather than assuming the order moved.
@@ -348,8 +353,10 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    request's (`FEE_PAYMENT_REQUEST`), from `paymentRequestFeeSighting`. Give it the fee request, the
    proposal, the acceptance and the provider's key. It reads the request against that acceptance, as step
    7's acceptance of the request did, and compares its `fee` tag with no other point. The order can be
-   `awaiting_payment`, `paid`, `released` or `settled`. When `settlement.evidenced` is true, hand the
-   settlement to `recordFeeReceipt`, which answers the order in the same state with the receipt recorded:
+   `awaiting_payment`, `paid`, `released` or `settled`. An order started from typed terms instead of from
+   the proposal records no buyer: name the buyer in `buyerPubkey` here too. When `settlement.evidenced`
+   is true, hand the settlement to `recordFeeReceipt`, which answers the order in the same state with the
+   receipt recorded:
 
    ```js
    const fee = verifyFeeReceipt(feeReceipt, store, order, earlierPoints);

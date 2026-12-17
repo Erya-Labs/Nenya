@@ -81,7 +81,7 @@
   <line x1="840" y1="358" x2="840" y2="376" stroke="#e5484d" stroke-width="1.3" stroke-dasharray="3 3" opacity="0.5"/>
 
   <rect x="40" y="376" width="880" height="32" rx="8" fill="none" stroke="#e5484d" stroke-width="1.6"/>
-  <text x="480" y="396" fill="#e5484d" font-size="12" text-anchor="middle">divergence at any point aborts the order &#8212; a terms mismatch, never &#8220;take the newest&#8221;, &#8220;take the smaller&#8221;, or a silent renegotiation</text>
+  <text x="480" y="396" fill="#e5484d" font-size="12" text-anchor="middle">a message that diverges is rejected as a terms mismatch; the order is aborted unless its fee payment request is already accepted</text>
 
   <text x="40" y="430" fill="#9aa0b8" font-size="12">Also OPTIONAL on payee=provider requests and receipts, whose amount the fee does not enter; where present, it MUST match.</text>
 
