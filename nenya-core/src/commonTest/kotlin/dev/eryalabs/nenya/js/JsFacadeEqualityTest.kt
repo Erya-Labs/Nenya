@@ -695,6 +695,8 @@ class JsFacadeEqualityTest {
             assertEquals("listing", answer.kind, "$what: `kind` must discriminate with `ok`")
             val crossed = answer.listing ?: fail("$what: an ok answer with no listing")
             JsBoundaryFixtures.assertSameFields(JsBoundaryFixtures.listingFields(crossed, expected), what)
+            assertEquals(listOf("BIP340_VERIFICATION"), answer.notPerformedHere.toList(), "$what: no signature was checked")
+            assertEquals(expected.notPerformedHere.map { it.name }, answer.notPerformedHere.toList(), what)
             assertNull(answer.reason, "$what: an ok answer must name no reason")
             compared++
         }
@@ -722,6 +724,8 @@ class JsFacadeEqualityTest {
             assertEquals("bid", answer.kind, "$what: `kind` must discriminate with `ok`")
             val crossed = answer.bid ?: fail("$what: an ok answer with no bid")
             JsBoundaryFixtures.assertSameFields(JsBoundaryFixtures.bidFields(crossed, expected), what)
+            assertEquals(listOf("BIP340_VERIFICATION"), answer.notPerformedHere.toList(), "$what: no signature was checked")
+            assertEquals(expected.notPerformedHere.map { it.name }, answer.notPerformedHere.toList(), what)
             compared++
         }
         assertTrue(compared > 80, "only $compared bids reached the decode comparison")
@@ -790,11 +794,13 @@ class JsFacadeEqualityTest {
         val notAListing = decodeListing(bidJson)
         assertFalse(notAListing.ok, "a kind:1111 bid is not a listing")
         assertEquals("ListingRejection", notAListing.reasonVocabulary, "§5's decoder owns this refusal")
+        assertEquals(emptyList(), notAListing.notPerformedHere.toList(), "a refusal leaves nothing to check")
         vocabularies += "ListingRejection"
 
         val notABid = decodeBid(listingJson)
         assertFalse(notABid.ok, "a kind:30402 offer is not a bid")
         assertEquals("BidRejection", notABid.reasonVocabulary, "§6's decoder owns this refusal")
+        assertEquals(emptyList(), notABid.notPerformedHere.toList(), "a refusal leaves nothing to check")
         vocabularies += "BidRejection"
 
         // The two positive controls, so "everything is refused" cannot satisfy this test.

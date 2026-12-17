@@ -51,6 +51,12 @@ public class JsListing internal constructor(
     /** §8.2's `price_msat`, in millisatoshis, as an exact decimal string. */
     public val priceMsat: String get() = JsDecimal.of(listing.price.millisatoshis)
 
+    /**
+     * §8.3's `total_msat` — the price plus the fee the listing names, what a buyer pays — as an exact
+     * decimal string. The price itself under an absent fee term.
+     */
+    public val totalMsat: String get() = JsDecimal.of(listing.fee.splitOn(listing.price).total.millisatoshis)
+
     /** `ListingStatus.name` — the treatment, which is `UNKNOWN` for a token this version has no rule for. */
     public val status: String get() = listing.status.name
 
@@ -120,7 +126,7 @@ public class JsListing internal constructor(
      * hardcoding it. `false` for an absent fee term and for a stated zero.
      *
      * An answer, not a refusal: the page shows the basis points, the fee and the total and asks.
-     * Nothing in this library checks that it did.
+     * Nothing in this library checks that it did. It shows them for every fee, and asks above the line.
      */
     public val feeConfirmationRequired: Boolean get() = listing.fee.confirmationRequired
 
@@ -175,6 +181,9 @@ public class JsBid internal constructor(
 
     /** §8.2's `price_msat` the bid offers, as an exact decimal string. */
     public val priceMsat: String get() = JsDecimal.of(bid.price.millisatoshis)
+
+    /** §8.3's `total_msat`, what the buyer pays for this bid. See [JsListing.totalMsat]. */
+    public val totalMsat: String get() = JsDecimal.of(bid.fee.splitOn(bid.price).total.millisatoshis)
 
     /** §6's root relay hint, or `null`. */
     public val rootRelayHint: String? get() = bid.rootRelayHint
@@ -304,6 +313,13 @@ public class JsListingResult internal constructor(
     public val detail: String?,
 ) {
 
+    /**
+     * What this answer did not check, as `SeamCapability` names: `BIP340_VERIFICATION`, the event's
+     * signature. [verifySignedEvent] checks it. Empty when refused.
+     */
+    public val notPerformedHere: Array<String>
+        get() = listing?.listing?.notPerformedHere?.map { it.name }?.toTypedArray() ?: emptyArray()
+
     override fun toString(): String =
         if (ok) "JsListingResult(listing)" else "JsListingResult(refused: $reason)"
 }
@@ -337,6 +353,10 @@ public class JsBidResult internal constructor(
     /** Why, in words. Never echoes an input (§12 item 11). */
     public val detail: String?,
 ) {
+
+    /** What this answer did not check. See [JsListingResult.notPerformedHere]. */
+    public val notPerformedHere: Array<String>
+        get() = bid?.bid?.notPerformedHere?.map { it.name }?.toTypedArray() ?: emptyArray()
 
     override fun toString(): String = if (ok) "JsBidResult(bid)" else "JsBidResult(refused: $reason)"
 }

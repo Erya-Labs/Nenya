@@ -1,9 +1,11 @@
 package dev.eryalabs.nenya.listing
 
+import dev.eryalabs.nenya.collections.readOnlySetOf
 import dev.eryalabs.nenya.money.FeeTerm
 import dev.eryalabs.nenya.money.Msat
 import dev.eryalabs.nenya.seam.NenyaClock
 import dev.eryalabs.nenya.seam.SeamAnswer
+import dev.eryalabs.nenya.seam.SeamCapability
 import dev.eryalabs.nenya.tag.Coordinate
 import dev.eryalabs.nenya.tag.ImageRef
 import dev.eryalabs.nenya.tag.NenyaKind
@@ -196,6 +198,12 @@ public class Listing internal constructor(
     /** §5.3's `deliver_by` — advisory on a listing, binding only when copied into accepted terms. */
     public val deliverBy: Long? get() = tags.deliverBy
 
+    /**
+     * What was not checked to produce this value (§17): the BIP-340 signature. A listing says which key
+     * it is from, and nothing here has checked that the key signed it.
+     */
+    public val notPerformedHere: Set<SeamCapability> get() = NOT_PERFORMED_HERE
+
     /** The tags §5.3 does not name, verbatim and in order (§4.3). Preserved by [encode]. */
     public val unknownTags: List<List<String>> get() = tags.unknownTags
 
@@ -257,6 +265,10 @@ public class Listing internal constructor(
     override fun toString(): String = "Listing(kind=$kind, status=$status, side=$side)"
 
     public companion object {
+
+        /** See [notPerformedHere]. */
+        private val NOT_PERFORMED_HERE: Set<SeamCapability> =
+            readOnlySetOf(linkedSetOf(SeamCapability.BIP340_VERIFICATION))
 
         /**
          * Decode a §5.1 offer, §5.1 draft or §5.2 request from an id-checked event.

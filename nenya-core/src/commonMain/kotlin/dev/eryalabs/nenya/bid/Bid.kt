@@ -1,10 +1,12 @@
 package dev.eryalabs.nenya.bid
 
+import dev.eryalabs.nenya.collections.readOnlySetOf
 import dev.eryalabs.nenya.listing.ListingActivity
 import dev.eryalabs.nenya.money.FeeTerm
 import dev.eryalabs.nenya.money.Msat
 import dev.eryalabs.nenya.seam.NenyaClock
 import dev.eryalabs.nenya.seam.SeamAnswer
+import dev.eryalabs.nenya.seam.SeamCapability
 import dev.eryalabs.nenya.tag.Coordinate
 import dev.eryalabs.nenya.tag.ImageRef
 import dev.eryalabs.nenya.tag.NenyaKind
@@ -210,6 +212,12 @@ public class Bid internal constructor(
     public val images: List<ImageRef> get() = tags.images
 
     /**
+     * What was not checked to produce this value (§17): the BIP-340 signature. A bid says which key
+     * it is from, and nothing here has checked that the key signed it.
+     */
+    public val notPerformedHere: Set<SeamCapability> get() = NOT_PERFORMED_HERE
+
+    /**
      * The tags §5.3's table does not name, verbatim and in order (§4.3). Preserved by [encode].
      *
      * On a bid that **includes §6's own scope tags** — `A`, `a`, `K`, `k` and `P` — because §5.3's
@@ -274,6 +282,10 @@ public class Bid internal constructor(
     override fun toString(): String = "Bid(listingKind=$listingKind, openEnded=$openEnded)"
 
     public companion object {
+
+        /** See [notPerformedHere]. */
+        private val NOT_PERFORMED_HERE: Set<SeamCapability> =
+            readOnlySetOf(linkedSetOf(SeamCapability.BIP340_VERIFICATION))
 
         /**
          * Decode a §6 public bid from an id-checked event.

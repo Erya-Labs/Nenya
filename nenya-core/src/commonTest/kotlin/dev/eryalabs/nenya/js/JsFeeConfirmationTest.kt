@@ -62,6 +62,9 @@ class JsFeeConfirmationTest {
 
     private fun fee(bps: Int?): FeeTerm = bps?.let { FeeTerm.of(it) } ?: FeeTerm.Absent
 
+    /** What a buyer pays on [priceMsat] at [bps], below §8.1's line and above it. */
+    private fun totalAt(priceMsat: Long, bps: Int?): String = (priceMsat + priceMsat * (bps ?: 0) / 10_000).toString()
+
     private fun recipientFor(bps: Int?): String? = recipient.takeIf { bps != null && bps > 0 }
 
     private fun rumorOf(built: JsBuildResult, what: String): JsRumor {
@@ -93,6 +96,7 @@ class JsFeeConfirmationTest {
             val json = built.event?.unsignedJson()?.value ?: fail("the offer must build: ${built.reason} — ${built.detail}")
             val listing = decodeListing(json).listing ?: fail("the offer must decode")
             assertEquals(bps, listing.feeBasisPoints)
+            assertEquals(totalAt(base.price.millisatoshis, bps), listing.totalMsat, "the total is there at every fee")
             listing.feeConfirmationRequired
         }
     }
@@ -114,6 +118,7 @@ class JsFeeConfirmationTest {
             val json = built.event?.unsignedJson()?.value ?: fail("the bid must build: ${built.reason} — ${built.detail}")
             val bid = decodeBid(json).bid ?: fail("the bid must decode")
             assertEquals(bps, bid.feeBasisPoints)
+            assertEquals(totalAt(base.price.millisatoshis, bps), bid.totalMsat, "the total is there at every fee")
             bid.feeConfirmationRequired
         }
     }

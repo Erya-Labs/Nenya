@@ -12,6 +12,7 @@ import dev.eryalabs.nenya.listing.Listing
 import dev.eryalabs.nenya.listing.ListingBuild
 import dev.eryalabs.nenya.listing.ListingException
 import dev.eryalabs.nenya.money.FeeTerm
+import dev.eryalabs.nenya.money.Msat
 import dev.eryalabs.nenya.order.OrderStateException
 import dev.eryalabs.nenya.order.OrderTerms
 import dev.eryalabs.nenya.settlement.PaymentBuild
@@ -373,6 +374,13 @@ internal object JsBoundaryFixtures {
     /** One published value, as the boundary spells it and as the Kotlin type holds it. */
     class Field(val name: String, val crossed: Any?, val expected: Any?)
 
+    /** §8.3's `total_msat` for [price] under [fee]: the price, and its floored share on top. */
+    private fun totalOf(price: Msat, fee: FeeTerm): String {
+        val msat = price.millisatoshis
+        val bps = basisPointsOf(fee) ?: 0
+        return decimal(msat + msat / 10_000 * bps + msat % 10_000 * bps / 10_000)
+    }
+
     /**
      * Every value `JsListing` publishes, paired with the same value off [decoded].
      *
@@ -389,6 +397,7 @@ internal object JsBoundaryFixtures {
         Field("coordinate", crossed.coordinate, decoded.coordinate.toTagValue()),
         Field("title", crossed.title, decoded.title),
         Field("priceMsat", crossed.priceMsat, decimal(decoded.price.millisatoshis)),
+        Field("totalMsat", crossed.totalMsat, totalOf(decoded.price, decoded.fee)),
         Field("status", crossed.status, decoded.status.name),
         Field("side", crossed.side, decoded.side.name),
         Field("statusToken", crossed.statusToken, decoded.statusToken),
@@ -428,6 +437,7 @@ internal object JsBoundaryFixtures {
         Field("listingKind", crossed.listingKind, decoded.listingKind),
         Field("listingAuthorPubkey", crossed.listingAuthorPubkey, decoded.listingAuthorPubkey),
         Field("priceMsat", crossed.priceMsat, decimal(decoded.price.millisatoshis)),
+        Field("totalMsat", crossed.totalMsat, totalOf(decoded.price, decoded.fee)),
         Field("rootRelayHint", crossed.rootRelayHint, decoded.rootRelayHint),
         Field("parentRelayHint", crossed.parentRelayHint, decoded.parentRelayHint),
         Field("expirationSeconds", crossed.expirationSeconds, decimalOrNull(decoded.expiration)),
