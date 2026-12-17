@@ -34,6 +34,7 @@ class VendoredTestFilesTest {
         "nenya-core/src/commonTest/resources/vectors/bolt11/11-payment-encoding.md",
         "spec/reference/nip59.md",
         "spec/reference/nip17.md",
+        "docs/INTEGRATING.md",
     )
 
     /** Gradle runs JVM tests with the module directory as the working directory. */

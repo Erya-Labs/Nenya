@@ -620,9 +620,11 @@ class IntegrationGuideTest {
         /** T122: the overview's sentences on `expiration` and on the wait for the fee request (decision V). */
         val OVERVIEW_WAIT_SENTENCES: List<String> = listOf(
             "An order not yet `paid` whose `expiration` passes is `expired`.",
-            "If no valid fee request arrives, the buyer's order does not pass `committed`.",
+            "If no valid fee request arrives, the buyer's order waits in `committed`, and the provider's invoice is " +
+                "not presented for payment.",
             "The client shows this and offers a cancellation (§8.8).",
             "The buyer can then propose a new order.",
+            "A verified payment to the provider ends the wait.",
         )
 
         /** T122: revision `1.15`'s overview sentence, which §7.5's `1.16` clause made too narrow. */
@@ -632,8 +634,9 @@ class IntegrationGuideTest {
         val PROVIDER_CANCEL_SENTENCES: List<String> = listOf(
             "A buyer can cancel before its own order is `paid` (§8.8).",
             "read it with `decodeStatusUpdate`.",
-            "An order machine you keep can read `cancelled` even after you were paid, because each party's " +
-                "order is its own, so do not show that as unpaid.",
+            "An order machine you keep stays `paid` when the cancel arrives after you counted the buyer's receipt.",
+            "If it counted the cancel first, it reads `cancelled` even when you were paid, so do not show that as " +
+                "unpaid.",
             "A cancel changes nothing `buildReleaseAfterPayment` checks.",
             "If the buyer proposes a new order, it needs a new file key (§10.2), a new commitment and a new invoice.",
         )

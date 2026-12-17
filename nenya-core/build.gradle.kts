@@ -125,6 +125,8 @@ val vendoredTestFilePaths: List<String> = listOf(
     // the envelope that needs no keys.
     "spec/reference/nip59.md",
     "spec/reference/nip17.md",
+    // The guide, for the code example `GuideExampleTest` runs as it is printed.
+    "docs/INTEGRATING.md",
 )
 
 val generateVendoredTestFiles = tasks.register<GenerateVendoredTestFiles>("generateVendoredTestFiles") {

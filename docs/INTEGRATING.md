@@ -130,12 +130,16 @@ when you have no verifier. The environment is synchronous even for `sealAsync` a
 ```js
 const store = new JsPaymentRequestStore(
   (orderIdHex, payeeToken) => saved.get(orderIdHex + "/" + payeeToken) ?? null, // a JsAcceptedRequest, or null
-  (accepted) => saved.set(/* your key for it */, accepted),
+  (accepted) => saved.set(accepted.orderIdHex + "/" + accepted.payee, accepted),
+  (orderIdHex, payeeToken) => saved.delete(orderIdHex + "/" + payeeToken),
 );
 ```
 
 `acceptPaymentRequest` hands `store` the record it made. `verifySettlement` and `verifyFeeReceipt`
-read it back through `find`. Keep it out of anything unencrypted: an order id is private (§12).
+read it back through `find`. `remove` is called in one case: a stored fee request gives way to the
+provider's request when both invoices have one payment hash (§8.6). Without `remove` the provider's
+request is refused instead, and the order cannot be paid. Keep the records out of anything
+unencrypted: an order id is private (§12).
 
 ### Messages you have counted
 
@@ -145,11 +149,75 @@ it (§7.1). The sender of a gift wrap holds the wrap's throwaway key, so it can 
 message that an order's state rests on in storage of your own that no relay event removes from, and
 rebuild an order from there. Do not rebuild it only from what relays return now.
 
+Keep two more things with each message: the time this device first saw it, and its place in the order
+in which the messages counted. Rebuild an order in that order, with a clock that answers the kept time
+of the message being read. The library checks a payment request against the clock when it accepts it.
+With a clock that answers today's time, a request that was paid last week is refused `INVOICE_EXPIRED`,
+the receipt for it is refused `NO_STORED_REQUEST`, the paid order reads `COMMITTED`, and the next
+invoice the provider sends is accepted as if nothing had been paid.
+
+The following function rebuilds an order up to `paid`. The buyer's client and the provider's client use
+it in the same way, each with its own opened copies of the messages:
+
+```js
+// `kept` lists the messages of one order in the order in which they counted, as { rumor, seenAt }.
+// `rumor` is what `open` answered. `seenAt` is the kept time: unix seconds, as a decimal string.
+// The proposal comes first and the provider's acceptance second.
+function rebuildOrder(kept, providerPubkey) {
+  let now = null;
+  const environment = new JsEnvironment(() => now); // answers the kept time, not today's
+  const machine = new JsOrderMachine(environment);
+  const requests = new Map();
+  const store = new JsPaymentRequestStore(
+    (orderIdHex, payee) => requests.get(payee) ?? null,
+    (accepted) => requests.set(accepted.payee, accepted),
+    (orderIdHex, payee) => requests.delete(payee),
+  );
+  const event = (type, requests, settlements) =>
+    new JsOrderEvent(type, ...Array(10).fill(undefined), requests, settlements);
+
+  const proposal = kept[0].rumor;
+  const acceptance = kept[1].rumor;
+  const { terms, buyer } = decodeProposal(proposal).proposal;
+  const points = [proposalFeeSighting(proposal).sighting, acceptanceFeeSighting(acceptance).sighting];
+  let order = openOrderFromProposal(machine, proposal).order;
+
+  for (const { rumor, seenAt } of kept.slice(1)) {
+    now = seenAt;
+    let step = null;
+    if (rumor.messageType === "STATUS_UPDATE") {
+      step = stepOrderWithStatusUpdate(machine, order, proposal, rumor, providerPubkey);
+    } else if (rumor.messageType === "DELIVERY_COMMITMENT") {
+      step = stepOrderWithCommitment(machine, order, proposal, rumor, providerPubkey);
+    } else if (rumor.messageType === "PAYMENT_REQUEST") {
+      acceptPaymentRequest(rumor, proposal, acceptance, providerPubkey, store, environment, points, order);
+      step = stepOrder(machine, order, event("payment_requests_received", [...requests.values()]));
+    } else if (rumor.kind === "RECEIPT") {
+      const { settlement } = verifySettlement(rumor, store, terms, buyer);
+      if (settlement?.evidenced) step = stepOrder(machine, order, event("receipts_verified", [], [settlement]));
+    }
+    if (step?.ok) order = step.order; // a refused step leaves the order as it was
+  }
+  return order;
+}
+```
+
+An order that was paid reads `PAID` here however long ago its invoices expired. Record the fee's receipt,
+and step a release, with the calls of steps 8 and 9 of [One trade, in order](#one-trade-in-order). After
+the rebuild, use your ordinary environment again, so that deadlines are judged at today's time. A device
+that has never seen the messages holds no kept times. It judges them at its own clock, so a request that
+has expired by then is refused there.
+
 `open` refuses a wrap that carries an `expiration` tag with `WRAP_HAS_EXPIRATION`, before it asks the
 signer for anything: relays and event stores delete such an event by themselves. Drop the message. A
 proposal's own `expiration` tag, inside the rumor, is a term of the order and is read as before. If you
 keep opened rumors in an event store that deletes events by that tag, such a proposal disappears from
 it, so keep it elsewhere.
+
+Do not send order messages with disappearing messages switched on. Clients that offer them put the same
+tag on the gift wrap (NIP-17), so the other side's client refuses the message without showing it, and
+nothing tells the sender. `seal` never sets the tag. If your client has such a setting for private
+messages, leave it out of order messages and say so beside the setting.
 
 ---
 
@@ -171,7 +239,8 @@ These rules come from decision **P**:
     `settlement.buyerChecked`. An `ok` answer can hold a receipt that proves nothing.
     `settlement.checksNotPerformedHere` names which of §9.2's numbered checks were not made.
     `settlement.buyerChecked` is false when the call was not told the buyer's key, so nobody compared
-    it with the key that sealed the receipt. Never treat a payment as made on `ok` alone;
+    it with the key that sealed the receipt. An order that knows no buyer refuses such a settlement
+    with `RECEIPT_SENDER_NOT_CHECKED`. Never treat a payment as made on `ok` alone;
   - `stepOrder` — the order it answers, and that order's `state`;
   - `verifySignedEvent`, `checkStatement` and `decodeReview` — `verified`. An answer whose `kind` is
     `not_checked` is `ok` and verified nothing;
@@ -326,14 +395,26 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    the order came from a bid, add the bid's point too: get it from `bidFeeSighting` for a public bid or
    `privateBidFeeSighting` for a private one. A bid with no `fee` tag gives a sighting with no `feeTag`,
    which the comparison skips (§8.4). Then the buyer steps the order with `payment_requests_received`,
-   passing the accepted records. An invoice with the payment hash of the one already stored for the
-   other payee is refused `INVOICE_STORED_FOR_OTHER_PAYEE` (§8.6): one payment can settle only one of
-   the two. Do not pay it. The order then still waits for a valid request from that payee, and the user
-   can cancel. A second request for a payee whose request is already stored changes nothing, whatever
-   it is refused for, a fee term that differs included (§8.4, §8.6). Do not cancel the order for it.
+   passing the accepted records. A second request for a payee whose request is already stored changes
+   nothing, whatever it is refused for (§8.6).
 
-   An order whose `fee_msat` is not `0` does not pass `committed` without the fee request (§8.8).
-   Pay nothing before then. The text after step 10 says what to show while the order waits.
+   One payment can settle only one of the two payees. Of two requests with one payment hash, the fee's
+   is the one refused, whichever came first (§8.6). A fee request with the payment hash of the stored
+   provider request is refused `INVOICE_STORED_FOR_OTHER_PAYEE`. Do not pay it. A provider request with
+   the payment hash of the stored fee request is accepted, and the fee request is taken out of the
+   store. Pass the order to `acceptPaymentRequest` as its last argument: a fee request whose receipt is
+   recorded on the order stays, and then the provider's request is the one refused. After accepting a
+   provider request, read the store again before you show or pay a fee invoice. An order that lost its
+   fee request this way waits for a valid one, and the user can cancel.
+
+   A request whose fee term differs from the agreed one is refused `FEE_TERM_MISMATCH` and changes no
+   state (§8.4). Show it as a terms mismatch. The user can cancel before the provider is paid. Do not
+   cancel on the user's behalf: the message can come from the fee recipient, which has no say in the
+   order.
+
+   Before any payment, an order whose `fee_msat` is not `0` waits in `committed` for the fee request
+   (§8.8). Show the provider's invoice as payable only once the order is `awaiting_payment`. The text
+   after step 10 says what to show while the order waits.
 
    Calls: `proposalForFeeRecipient`, `seal`, `buildPaymentRequest`, `open`, `proposalFeeSighting`, `acceptanceFeeSighting`, `bidFeeSighting`, `privateBidFeeSighting`, `acceptPaymentRequest`, `stepOrder`.
 8. **Pay and check the receipts** (§9). The buyer pays each invoice with its own wallet, builds
@@ -343,10 +424,13 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    `buyerPubkey`. A receipt counts only when the buyer sealed it (§9.2): the provider knows the
    preimage of its own invoice before anybody pays it, so one sealed by any other key is refused
    `RECEIPT_NOT_FROM_BUYER`. Without `buyerPubkey` nothing is compared, and `settlement.buyerChecked` is
-   false. Read `settlement.evidenced` on the answer, not `ok`. Then the buyer steps the
+   false. An order started from the proposal then compares the key itself. An order started from typed
+   terms knows no buyer, and refuses the settlement with `RECEIPT_SENDER_NOT_CHECKED`.
+   Read `settlement.evidenced` on the answer, not `ok`. Then the buyer steps the
    order with `receipts_verified`, passing that settlement alone, as soon as it has it. The order enters
-   `paid` on the provider's receipt and does not wait for the fee's (§11.2). Read `stepOrder`'s answer
-   rather than assuming the order moved.
+   `paid` on the provider's receipt and does not wait for the fee's (§11.2). It does so from
+   `awaiting_payment`, and from `committed` where the fee request has not arrived (§8.8). Read
+   `stepOrder`'s answer rather than assuming the order moved.
 
    The fee's receipt is checked and recorded on its own, before or after that. Use
    `verifyFeeReceipt` with the order and `earlierPoints`: step 7's sightings plus the fee payment
@@ -354,7 +438,8 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    proposal, the acceptance and the provider's key. It reads the request against that acceptance, as step
    7's acceptance of the request did, and compares its `fee` tag with no other point. The order can be
    `awaiting_payment`, `paid`, `released` or `settled`. An order started from typed terms instead of from
-   the proposal records no buyer: name the buyer in `buyerPubkey` here too. When `settlement.evidenced`
+   the proposal records no buyer: name the buyer in `buyerPubkey` here too, or the receipt is refused
+   with `RECEIPT_SENDER_NOT_CHECKED`. When `settlement.evidenced`
    is true, hand the settlement to `recordFeeReceipt`, which answers the order in the same state with the
    receipt recorded:
 
@@ -366,10 +451,15 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    }
    ```
 
-   While `feeOpen` on the order is true, the fee is owed and no receipt for it has been recorded. A
-   `paid`, `released` or `settled` order can answer true, so show it as a fee that is still open, next to
-   the order's state and not in place of it. A fee invoice that cannot be paid keeps the order from
-   nothing.
+   `feeOpen` on the order is true while the terms name a fee and no receipt for it has been recorded. It
+   says nothing more. A `paid`, `released` or `settled` order can answer true: show that next to the
+   order's state, not in place of it. A fee invoice that cannot be paid keeps the order from nothing.
+
+   Ask the user for the fee only while it can be paid: the store holds a fee request and its invoice has
+   not expired. A fee invoice that expired unpaid is not replaced (§8.6), so the fee can no longer be paid
+   through this order. Where the order became `paid` from `committed`, a fee request that arrives
+   afterwards can still be accepted as in step 7 and paid. It moves no state: do not step the order with
+   `payment_requests_received`, and record the fee's receipt as above.
 
    Calls: `buildReceipt`, `seal`, `open`, `verifySettlement`, `stepOrder`, `paymentRequestFeeSighting`, `verifyFeeReceipt`, `recordFeeReceipt`.
 9. **Release** (§10.3). The provider builds `buildReleaseAfterPayment` from its own commitment and
@@ -418,21 +508,27 @@ three. A private bid comes before any proposal, so `partyOf` cannot label one: i
 order only moves when `stepOrder` or one of the `stepOrderWith…` calls says it did, so always read
 its answer.
 
-A fee-bearing order can wait at `committed` for the fee request (§8.8). Read the wait from the order
-and the store: its `state` is `COMMITTED`, `feePayeeRequired` is true, and the store's `find` for the
-order id and `fee` answers no record. Show it as waiting for the fee request, not as any party's
-fault, and offer the user a cancellation while it lasts. A fee request refused `FEE_TERM_MISMATCH`
-is §8.4's terms mismatch, not this wait, so show that instead.
+Before any payment, a fee-bearing order can wait at `committed` for the fee request (§8.8). Read the
+wait from the order and the store: its `state` is `COMMITTED`, `feePayeeRequired` is true, and the
+store's `find` for the order id and `fee` answers no record. Show it as waiting for the fee request,
+not as any party's fault, and offer the user a cancellation while it lasts. A fee request refused
+`FEE_TERM_MISMATCH` is §8.4's terms mismatch, not this wait, so show that instead.
 
 The wait ends on a deadline only when you step the order with `clock_checked` (§8.8, §7.5): once the
 terms' `expiration` has passed, the order reads `EXPIRED`. When that step is refused
 `NO_DEADLINE_TO_CHECK`, the terms carry no `expiration`, so show that the wait has no deadline.
 
+A verified payment to the provider ends the wait too (§8.8). Check the buyer's receipt and step the
+order with `receipts_verified` while it is `COMMITTED`, as in step 8, and it reads `PAID`. From then on
+neither a cancellation nor the `expiration` changes it. Offer the receipt before you step the order with
+a cancellation or with `clock_checked`, so that an order that was paid is not closed as unpaid.
+
 To cancel (§8.8), build a `cancelled` status update with `buildStatusUpdate`, seal it and send it to
 the provider. Open the `toSelf` copy `seal` answered and step the order with it through
 `stepOrderWithStatusUpdate`, as in step 5; the order reads `CANCELLED`. A fee request that arrives
-later can still be accepted into the store, because `acceptPaymentRequest` takes no order, but it
-does not move the order: `payment_requests_received` is refused `STATE_IS_TERMINAL`. Do not pay it.
+later can still be accepted into the store, because `acceptPaymentRequest` does not read the order's
+state, but it does not move the order: `payment_requests_received` is refused `STATE_IS_TERMINAL`. Do
+not pay it.
 A cancel does not recover a payment the user already made, and it does not stop a provider's
 release, which reads the provider's own check of the receipt rather than your order.
 
@@ -452,8 +548,9 @@ checked the buyer's payment of its own invoice (§10.3).
 
 These steps open no order machine. The release rests on the evidenced settlement that step 5 answers
 for the provider's own invoice (§9.2). The release does not wait for the fee, and a provider that is
-not also the fee recipient does not see the fee paid. An order machine the provider opens on a
-fee-bearing order does not pass `committed` without the fee request (§11).
+not also the fee recipient does not see the fee request or the fee paid. A provider that keeps an order
+of its own steps it like the buyer's. Step it with `receipts_verified` and the settlement step 5
+answers: the order goes from `committed` to `paid` without the fee request (§11.2).
 
 Several later calls take a `JsRumor` for a message the provider handled earlier: the buyer's
 proposal, and its own acceptance, commitment and payment request. `open` answers each of them, its
@@ -517,9 +614,10 @@ own messages from their `toSelf` copies. Keep each one.
    Calls: `buildReleaseAfterPayment`, `buildRelease`, `seal`.
 
 A buyer can cancel before its own order is `paid` (§8.8). Its `cancelled` status update reaches
-you sealed like any other message; read it with `decodeStatusUpdate`. An order machine you keep can
-read `cancelled` even after you were paid, because each party's order is its own, so do not show
-that as unpaid. A cancel changes nothing `buildReleaseAfterPayment` checks. If the buyer proposes a
+you sealed like any other message; read it with `decodeStatusUpdate`. An order machine you keep stays
+`paid` when the cancel arrives after you counted the buyer's receipt. If it counted the cancel first, it
+reads `cancelled` even when you were paid, so do not show that as unpaid. A cancel changes nothing
+`buildReleaseAfterPayment` checks. If the buyer proposes a
 new order, it needs a new file key (§10.2), a new commitment and a new invoice.
 
 ---
@@ -717,7 +815,7 @@ well. No check in the library removes any of them:
 your client. `notPerformedHere` lists everything the library leaves undone, and `report` is the same
 statement as text. Read it before you ship, and do not tell your users the library checks something
 it reports as not performed. The library does not enforce a fee. A provider can build a release with
-no fee paid, a buyer's order can be `paid` with the fee still open, and a buyer can read a release
+no fee paid, a buyer's order can be `paid` with no fee receipt recorded, and a buyer can read a release
 while its own order is not `paid`; the order state reports what that party verified, not whether the
 file was delivered.
 
