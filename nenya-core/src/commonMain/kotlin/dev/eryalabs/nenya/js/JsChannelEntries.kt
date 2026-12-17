@@ -355,7 +355,8 @@ public fun buildRelease(
  * under `SettlementRejection`, with no event, when [settlement] is not evidenced
  * (`RELEASE_WITHOUT_EVIDENCE` — §9.4's `bitcoin` or `ecash`), is the fee recipient's payment
  * (`RELEASE_NOT_PROVIDER_PAYMENT`), names another order (`RELEASE_FOR_ANOTHER_ORDER`), or when the
- * commitment was not sealed by [envelope]'s author (`RELEASE_OF_ANOTHER_COMMITMENT`), or the receipt
+ * commitment was not sealed by [envelope]'s author (`RELEASE_OF_ANOTHER_COMMITMENT`), or the payment
+ * request behind [settlement] was not (`RELEASE_REQUEST_NOT_OWN`), or the receipt
  * behind [settlement] was not sealed by a key [envelope] names as a counterparty, which for a release
  * is the buyer (`RECEIPT_NOT_FROM_BUYER`); the commitment is
  * decoded by `DeliveryCommitmentMessage.decode`, so one it refuses comes back under `ChannelRejection`.

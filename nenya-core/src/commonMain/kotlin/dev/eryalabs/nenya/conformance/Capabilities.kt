@@ -493,7 +493,8 @@ public object Capabilities {
                 "buyer is applied wherever that key is known: OrderMachine compares the receipt's " +
                 "seal with the buyer of the decoded proposal, PaymentWriter.release with the party " +
                 "the release is addressed to, and Settlement.verify with the buyer its caller " +
-                "names. An order opened from typed values records no buyer, and OrderMachine refuses " +
+                "names. PaymentWriter.release also refuses a payment for a request that the release's " +
+                "author did not seal. An order opened from typed values records no buyer, and OrderMachine refuses " +
                 "a receipt on it whose sender was compared with nobody " +
                 "(TransitionRejection.RECEIPT_SENDER_NOT_CHECKED). Further, Settlement.verify " +
                 "performs check 1 (the receipt's " +

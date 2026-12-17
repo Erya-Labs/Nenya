@@ -504,7 +504,9 @@ public object PaymentWriter {
      *    ([SettlementRejection.RELEASE_FOR_ANOTHER_ORDER]);
      * 4. [commitment] was not sealed by [envelope]'s author
      *    ([SettlementRejection.RELEASE_OF_ANOTHER_COMMITMENT]);
-     * 5. the receipt behind [payment] was not sealed by a party [envelope] is addressed to, which
+     * 5. the payment request behind [payment] was not sealed by [envelope]'s author
+     *    ([SettlementRejection.RELEASE_REQUEST_NOT_OWN]);
+     * 6. the receipt behind [payment] was not sealed by a party [envelope] is addressed to, which
      *    for a release is the buyer ([SettlementRejection.RECEIPT_NOT_FROM_BUYER], §9.2).
      *
      * Then `RumorWriter.release` writes it, with the `order` and the four values — `x`, `ox`, `m`
@@ -568,6 +570,15 @@ public object PaymentWriter {
                 null,
                 "§10.1's commitment is the provider's own, and this one was sealed by a different key " +
                     "from the envelope's author, so its four values are not this author's to release",
+            )
+        }
+        if (authorOf(envelope) != payment.requestSealedBy) {
+            return refused(
+                SettlementRejection.RELEASE_REQUEST_NOT_OWN,
+                null,
+                "§10.3: a provider releases on a payment of its own request, and the request behind this " +
+                    "evidence was sealed by a different key from the envelope's author, so what was paid " +
+                    "may be an invoice of somebody else's",
             )
         }
         if (envelope.counterparties.none { it.pubkey == payment.sender }) {

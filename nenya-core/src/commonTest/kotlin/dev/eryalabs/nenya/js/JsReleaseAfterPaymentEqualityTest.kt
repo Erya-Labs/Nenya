@@ -110,6 +110,23 @@ class JsReleaseAfterPaymentEqualityTest {
         }
     }
 
+    /** §10.3: a payment of a bill the releaser did not seal itself releases nothing, through the crossing. */
+    @Test
+    @JsName("a_bill_that_is_not_the_releaser_s_own_crosses_as_RELEASE_REQUEST_NOT_OWN")
+    fun `a bill that is not the releaser's own crosses as RELEASE_REQUEST_NOT_OWN`() {
+        val author = SettlementFixtures.stranger(OrderFixtures.ORDER_INDEX)
+        val crossed = buildReleaseAfterPayment(
+            JsBoundaryFixtures.crossed(ReleaseFixtures.envelope(author)),
+            JsRumor(ReleaseFixtures.commitmentRumor(author)),
+            JsSettlement(OrderFixtures.receipt(Payee.PROVIDER)),
+            ReleaseFixtures.KEY_HEX,
+            ReleaseFixtures.NONCE_HEX,
+        )
+        assertFalse(crossed.ok, "the provider of the paid bill is another key")
+        assertEquals(SettlementRejection.RELEASE_REQUEST_NOT_OWN.name, crossed.reason)
+        assertEquals("SettlementRejection", crossed.reasonVocabulary)
+    }
+
     /** A rumor that is not a commitment is `DeliveryCommitmentMessage.decode`'s refusal, crossed. */
     @Test
     @JsName("a_receipt_offered_as_the_commitment_is_the_decoder_s_refusal")

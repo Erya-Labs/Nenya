@@ -4,6 +4,7 @@ import dev.eryalabs.nenya.channel.ChannelRejection
 import dev.eryalabs.nenya.channel.DeliverableReleaseMessage
 import dev.eryalabs.nenya.channel.DeliveryCommitmentMessage
 import dev.eryalabs.nenya.channel.RumorBuild
+import dev.eryalabs.nenya.channel.RumorEnvelope
 import dev.eryalabs.nenya.channel.RumorWriter
 import dev.eryalabs.nenya.channel.RumorWriterFixtures
 import dev.eryalabs.nenya.order.OrderFixtures
@@ -168,6 +169,25 @@ class PaymentWriterReleaseTest {
     }
 
     /**
+     * §10.3, revision `1.18`: the order number, the commitment and the buyer are all the releaser's own,
+     * and the bill that was paid is somebody else's.
+     */
+    @Test
+    @JsName("a_payment_of_another_key_s_request_is_refused_as_release_request_not_own")
+    fun `a payment of another key's request is refused as RELEASE_REQUEST_NOT_OWN`() {
+        for (author in listOf(
+            SettlementFixtures.stranger(OrderFixtures.ORDER_INDEX),
+            SettlementFixtures.feeRecipient(OrderFixtures.ORDER_INDEX),
+        )) {
+            assertRefused(
+                SettlementRejection.RELEASE_REQUEST_NOT_OWN,
+                commitment = ReleaseFixtures.commitment(author = author),
+                envelope = ReleaseFixtures.envelope(author),
+            )
+        }
+    }
+
+    /**
      * §9.2, revision `1.18`: the provider's own receipt for its own invoice passes every numbered
      * check, and releases nothing, because it was not sealed by the key the release is addressed to.
      */
@@ -231,10 +251,11 @@ class PaymentWriterReleaseTest {
         expected: SettlementRejection,
         commitment: DeliveryCommitmentMessage = ReleaseFixtures.commitment(),
         payment: Settlement = OrderFixtures.receipt(Payee.PROVIDER),
+        envelope: RumorEnvelope = ReleaseFixtures.providerEnvelope(),
     ) {
         val refused = refusal(
             PaymentWriter.release(
-                ReleaseFixtures.providerEnvelope(),
+                envelope,
                 commitment,
                 payment,
                 ReleaseFixtures.KEY_HEX,

@@ -645,7 +645,16 @@ public enum class SettlementRejection {
      * about its own file, so copying its `x`, `ox`, `m` and `size` would publish another party's
      * values under this author's key.
      */
-    RELEASE_OF_ANOTHER_COMMITMENT;
+    RELEASE_OF_ANOTHER_COMMITMENT,
+
+    /**
+     * The payment request behind the evidence was not sealed by the release's author (§10.3).
+     *
+     * A provider releases on a payment of its **own** request. A request the buyer sealed itself
+     * carries an invoice the buyer can pay to itself, so a receipt for it verifies and pays the
+     * provider nothing.
+     */
+    RELEASE_REQUEST_NOT_OWN;
 
     public companion object {
 
