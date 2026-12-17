@@ -388,7 +388,9 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    offer, the bidder to the offer's author. Its `acceptBy` is the proposal's `expiration`, and must
    be before the bid's `deliver_by`; once the clock has reached either, nothing is built.
    `buildProposalAgainst` too builds nothing once the `deliver_by` in your terms has passed
-   (`DELIVERY_PASSED`): nobody can deliver such an order in time. Either call
+   (`DELIVERY_PASSED`): nobody can deliver such an order in time. On a request, only its author orders
+   (§7.5): the provider's client refuses anybody else's proposal. `buildProposalAgainst` does not check
+   this, so compare the request's `authorPubkey` with your user's key first. Either call
    also builds nothing when the fee recipient is the buyer's own key, the envelope's author
    (`FEE_RECIPIENT_IS_BUYER`): §8.1 says the buyer is never its own fee recipient. For a bid, that is
    the fee recipient the bid names.
@@ -652,14 +654,19 @@ own messages from their `toSelf` copies. Keep each one.
    Nothing in this library checks that you asked. Ask the decoded proposal `feeRecipientIsProvider`
    with your own key, too. When it is true, the proposal names you as the fee recipient: tell the
    user so before building the acceptance, because §8.1 allows that only where the provider really
-   acts as an agent. It is a warning, not a refusal, and nothing checks that you told them. To accept, build the acceptance with `buildAgreementAgainst`, giving it the
-   listing the proposal is for. It is refused, and builds nothing, when the proposal is for another
-   listing, when the listing is a request and somebody other than its author ordered on it (§7.5), when
-   the listing has expired, when the clock has reached the proposal's own `deliver_by`
-   (`DELIVERY_PASSED`), or when it has reached the proposal's own
-   `expiration`, which is the deadline for accepting it (`PROPOSAL_EXPIRED`). Where one of them carries a
-   deadline and your clock gives no reading, it is refused too. Seal and send the acceptance, then open
-   its `toSelf` copy.
+   acts as an agent. It is a warning, not a refusal, and nothing checks that you told them.
+
+   To accept, build the acceptance with `buildAgreementAgainst`, giving it the listing the proposal is
+   for: your user's own offer, or a request your user bid on. Take it from your own records, by the whole
+   coordinate that the proposal names, and answer no proposal for a listing that is not there. Do not take
+   it from a relay instead: anybody can post an offer with the same `d` value or title as your user's, at a
+   price of their own, and order on it. The acceptance is refused, and nothing is built, when the
+   proposal is for another listing, when the listing is a request and somebody other than its author
+   ordered on it (§7.5), when the listing is an offer that your user did not post (§7.6), when the
+   listing has expired, when the clock has reached the proposal's own `deliver_by` (`DELIVERY_PASSED`),
+   or when it has reached the proposal's own `expiration`, which is the deadline for accepting it
+   (`PROPOSAL_EXPIRED`). Where one of them carries a deadline and your clock gives no reading, it is
+   refused too. Seal and send the acceptance, then open its `toSelf` copy.
 
    Calls: `open`, `decodeProposal`, `buildAgreementAgainst`, `seal`.
 3. **Commit to the deliverable** (§10.1). Encrypt the file (§10.2) and build the commitment with
@@ -672,16 +679,24 @@ own messages from their `toSelf` copies. Keep each one.
    `provider`. When it answers a request with another `invoice`, somebody else's bill is stored under your
    order id. Stop the order for good: send no payment request, and release nothing. When the `invoice` is
    the order's own, the order has its bill, and a second one is refused. Otherwise build a payment request
-   for the invoice with
-   `buildPaymentRequest`, payee `provider`, for exactly the price. Seal and send it, then open its
-   `toSelf` copy and accept it into your own store with `acceptPaymentRequest`, giving it the
-   proposal, your acceptance and your own key as the provider. `acceptPaymentRequest`
-   reads your clock, and refuses with `CLOCK_UNAVAILABLE` if it has none.
+   for the invoice with `buildPaymentRequest`, payee `provider`, for exactly the price. When it was not
+   sealed, for example because the signer declined, build it again for the same invoice. Seal and send
+   it, then open its `toSelf` copy and accept it into your own store with `acceptPaymentRequest`, giving
+   it the proposal, your acceptance and your own key as the provider. `acceptPaymentRequest` reads your
+   clock, and refuses with `CLOCK_UNAVAILABLE` if it has none.
+
+   An order can need another invoice in two cases. Your store refused the request because its invoice is
+   not for the price (`INVOICE_AMOUNT_MISMATCH`, or `INVOICE_AMOUNT_MISSING`): the buyer's client refuses
+   it for the same reason. Or the invoice expired before any relay took the request, and your wallet has
+   no payment for it. Take the invoice out of the order's record then, and bill the order with another
+   one. In every other case the order keeps its invoice, because the buyer may have paid it.
 
    Step 5 checks a receipt against the request that is in the store, whoever sealed it. With none there,
-   every receipt is refused `NO_STORED_REQUEST`. When your own was refused `REQUEST_ALREADY_STORED`, a
-   receipt for the one that is there passes step 5, although nobody paid yours. So ask `find` again before
-   you release, and stop the order when it answers another `invoice` than the order's own.
+   every receipt is refused `NO_STORED_REQUEST`: keep such a receipt, and check it again once your request
+   is in the store, as it is after the orders are rebuilt. When your own was refused
+   `REQUEST_ALREADY_STORED`, a receipt for the one that is there passes step 5, although nobody paid
+   yours. So ask `find` again before you release, and stop the order when it answers another `invoice`
+   than the order's own.
 
    Calls: `buildPaymentRequest`, `seal`, `open`, `acceptPaymentRequest`.
 5. **Check the buyer's receipt** (§9.2). When the buyer's receipt for your invoice arrives, open it
@@ -727,6 +742,7 @@ client calls them. Each one answers what there is to seal and send, or why there
 // `orders` is a Map from order id to your record of that order, for every order of the user, bought or
 // sold. Nothing is ever taken out of it. An order that the user places goes in before its proposal is
 // sent, as { bought: true }. On disk, a record holds gift wraps in place of the opened messages.
+// `listing` is the user's own offer, or the request that the user bid on, from the user's own records.
 const refused = (reason) => ({ ok: false, reason });
 
 // Step 2. `rumor` is the opened proposal. `askedMsat` is the price that the user asks for, as a string:
@@ -740,17 +756,21 @@ function answerProposal(rumor, listing, askedMsat, client) {
   client.orders.set(proposal.orderIdHex, order);
   if (order.acceptance) return refused("ALREADY_ACCEPTED");
   if (proposal.priceMsat !== askedMsat) return refused("ANOTHER_PRICE"); // "0" is one, too
+  if (proposal.feeConfirmationRequired && !order.feeConfirmed) return refused("FEE_NOT_CONFIRMED");
   return buildAgreementAgainst(listing, client.environment, client.envelopeTo(proposal.buyer), rumor);
 }
 
-// Step 4, before anything is sent. `invoice` is the user's own, for exactly the price.
+// Step 4, before anything is sent. `invoice` is the user's own, for exactly the price. Until the answer
+// is sealed, the function can be called again with the same invoice. `delete order.invoice` makes way for
+// another one, in the two cases that step 4 names.
 function billOrder(orderIdHex, invoice, client) {
   const order = client.orders.get(orderIdHex);
   if (!order?.commitment) return refused("NOTHING_COMMITTED");
   const stored = client.store.find(orderIdHex, "provider");
   if (stored && stored.invoice !== order.invoice) order.stopped = true; // not this order's bill
   if (order.stopped) return refused("ORDER_STOPPED");
-  if (order.invoice) return refused("ALREADY_BILLED");
+  if (stored) return refused("ALREADY_BILLED");
+  if (order.invoice && order.invoice !== invoice) return refused("ANOTHER_INVOICE_IS_OUT");
   const { buyer } = decodeProposal(order.proposal).proposal;
   const built = buildPaymentRequest(client.envelopeTo(buyer), orderIdHex, "provider", invoice);
   if (built.ok) order.invoice = invoice;
@@ -761,7 +781,8 @@ function billOrder(orderIdHex, invoice, client) {
 function releaseOrder(rumor, key, nonce, client) {
   const order = client.orders.get(rumor.orderIdHex);
   if (!order?.invoice || order.stopped) return refused("NOTHING_TO_RELEASE");
-  if (client.store.find(rumor.orderIdHex, "provider")?.invoice !== order.invoice) return refused("ANOTHER_BILL");
+  const stored = client.store.find(rumor.orderIdHex, "provider"); // nothing: NO_STORED_REQUEST, below
+  if (stored && stored.invoice !== order.invoice) return refused("ANOTHER_BILL");
   const { terms, buyer } = decodeProposal(order.proposal).proposal;
   const { settlement, reason } = verifySettlement(rumor, client.store, terms, buyer);
   if (!settlement?.evidenced) return refused(reason ?? "NOT_EVIDENCED");
@@ -770,7 +791,8 @@ function releaseOrder(rumor, key, nonce, client) {
 ```
 
 `answerProposal` can be called again with the same proposal, for example with the price in it as
-`askedMsat` once the user has seen that price and agreed to it. Between `billOrder` and `releaseOrder`,
+`askedMsat` once the user has seen that price and agreed to it, or with `feeConfirmed: true` in the
+order's record once the user has confirmed the fee. Between `billOrder` and `releaseOrder`,
 accept the opened `toSelf` copy of the payment request into the store, as step 4 says.
 
 ---
@@ -965,8 +987,10 @@ well. No check in the library removes any of them:
 
 `capabilities()` answers the library's own statement (§17) of each conformance item: whether it is
 `PERFORMED_HERE`, `PARTIAL` or `NOT_PERFORMED_HERE`, which sections it covers, and what is left to
-your client. `notPerformedHere` lists everything the library leaves undone, and `report` is the same
-statement as text. Read it before you ship, and do not tell your users the library checks something
+your client. `notPerformedHere` lists the checks of signatures, payments and deliveries that the library
+leaves undone, and `report` is the same statement as text. What else is left to your client is in the
+`note` of each item, such as the order id and the price that a provider compares before it accepts
+(§7.4, §7.6). Read both before you ship, and do not tell your users the library checks something
 it reports as not performed. The library does not enforce a fee. A provider can build a release with
 no fee paid, a buyer's order can be `paid` with no fee receipt recorded, and a buyer can read a release
 while its own order is not `paid`; the order state reports what that party verified, not whether the

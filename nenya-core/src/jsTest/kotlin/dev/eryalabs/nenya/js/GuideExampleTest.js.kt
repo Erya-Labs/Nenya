@@ -1,6 +1,7 @@
 package dev.eryalabs.nenya.js
 
 import dev.eryalabs.nenya.VendoredTestFiles
+import dev.eryalabs.nenya.money.Msat
 import dev.eryalabs.nenya.order.OrderFixtures
 import dev.eryalabs.nenya.settlement.ReleaseFixtures
 import dev.eryalabs.nenya.settlement.SettlementFixtures
@@ -20,9 +21,9 @@ import kotlin.test.fail
  * Kotlin. Every message goes through JSON text on its way in, as it does when a page writes it to disk
  * and reads it back after a restart.
  *
- * `answerProposal`, `billOrder` and `releaseOrder`: one honest trade, and the four ways in which a
- * counterparty got the goods for nothing, or a paid order stopped, from a program that followed the
- * guide before it named these checks.
+ * `answerProposal`, `billOrder` and `releaseOrder`: one honest trade, the ways in which a counterparty
+ * got the goods for nothing, or a paid order stopped, from a program that followed the guide before it
+ * named these checks, and what an honest provider can do again.
  */
 class GuideExampleTest {
 
@@ -154,10 +155,11 @@ class GuideExampleTest {
             client.orders.set(orderIdHex, js("({ bought: true })"))
         }
 
-        fun answer(proposal: JsTradeWalkthroughTest.Delivered): dynamic =
-            guide.answerProposal(proposal.toRecipient, trade.listing, trade.listing.priceMsat, client)
+        fun answer(proposal: JsTradeWalkthroughTest.Delivered, listing: JsListing = trade.listing): dynamic =
+            guide.answerProposal(proposal.toRecipient, listing, listing.priceMsat, client)
 
-        fun bill(orderIdHex: String = id): dynamic = guide.billOrder(orderIdHex, trade.providerInvoice, client)
+        fun bill(orderIdHex: String = id, invoice: String = trade.providerInvoice): dynamic =
+            guide.billOrder(orderIdHex, invoice, client)
 
         fun release(receipt: JsTradeWalkthroughTest.Delivered): dynamic =
             guide.releaseOrder(receipt.toRecipient, ReleaseFixtures.KEY_HEX, ReleaseFixtures.NONCE_HEX, client)
@@ -171,12 +173,15 @@ class GuideExampleTest {
 
         /** Step 4: the bill goes out and into the store. */
         fun sendBill() {
-            val bill = sent(bill(), "the bill").toSelf
-            val stored = acceptPaymentRequest(
-                bill, order().proposal, order().acceptance, trade.provider.key, store.seam, trade.environment,
-            )
+            val stored = keepBill(bill())
             assertTrue(stored.ok, "${stored.reason} — ${stored.detail}")
         }
+
+        /** The store's answer to the opened `toSelf` copy of [built]. */
+        fun keepBill(built: dynamic): JsAcceptedRequestResult = acceptPaymentRequest(
+            sent(built, "the bill").toSelf, order().proposal, order().acceptance, trade.provider.key, store.seam,
+            trade.environment,
+        )
 
         private fun sent(built: dynamic, what: String): JsTradeWalkthroughTest.Delivered {
             assertTrue(built.ok.unsafeCast<Boolean>(), "$what: ${built.reason}")
@@ -190,18 +195,7 @@ class GuideExampleTest {
         fun buyFromTheBuyer(): JsTradeWalkthroughTest.Delivered {
             val toSeller = trade.envelope(trade.provider, trade.buyer)
             val fromSeller = trade.envelope(trade.buyer, trade.provider)
-            val offer = buildListingOffer(
-                JsAuthoredListing(
-                    authorPubkey = trade.buyer.key,
-                    createdAtSeconds = (JsTradeWalkthroughTest.Trade.NOW - 1L).toString(),
-                    dValue = "bait",
-                    title = "Bait",
-                    priceMsat = trade.listing.priceMsat,
-                    alt = "An offer: bait",
-                ),
-            )
-            val bait = decodeListing(offer.event?.unsignedJson()?.value ?: fail("the bait must build: ${offer.reason}"))
-                .listing ?: fail("the bait must read")
+            val bait = baitOf(trade.buyer, trade.listing.priceMsat)
             val terms = JsOrderTerms(priceMsat = trade.listing.priceMsat)
             val proposal = trade.send(
                 buildProposalAgainst(bait, trade.environment, toSeller, id, terms), trade.provider, trade.buyer,
@@ -222,18 +216,37 @@ class GuideExampleTest {
             )
         }
 
-        /** A proposal on the trade's own listing, by [from], under [orderIdHex] and for [priceMsat]. */
+        /** An offer that [author] posts with the `d` value of the trade's own listing. */
+        fun baitOf(author: JsTradeWalkthroughTest.Party, priceMsat: String): JsListing {
+            val offer = buildListingOffer(
+                JsAuthoredListing(
+                    authorPubkey = author.key,
+                    createdAtSeconds = (JsTradeWalkthroughTest.Trade.NOW - 1L).toString(),
+                    dValue = trade.listing.dValue,
+                    title = "Bait",
+                    priceMsat = priceMsat,
+                    alt = "An offer: bait",
+                ),
+            )
+            return decodeListing(offer.event?.unsignedJson()?.value ?: fail("the bait must build: ${offer.reason}"))
+                .listing ?: fail("the bait must read")
+        }
+
+        /** A proposal on [listing], by [from], under [orderIdHex] and for [priceMsat]. */
         fun proposalBy(
             from: JsTradeWalkthroughTest.Party,
             orderIdHex: String = id,
             priceMsat: String = trade.listing.priceMsat,
+            feeBasisPoints: Int? = null,
+            listing: JsListing = trade.listing,
         ): JsTradeWalkthroughTest.Delivered = trade.send(
             buildProposalAgainst(
-                trade.listing,
+                listing,
                 trade.environment,
                 trade.envelope(from, trade.provider),
                 orderIdHex,
-                JsOrderTerms(priceMsat = priceMsat),
+                JsOrderTerms(priceMsat = priceMsat, feeBasisPoints = feeBasisPoints),
+                feeRecipient = if (feeBasisPoints == null) null else trade.feeRecipient.key,
             ),
             from,
             trade.provider,
@@ -278,6 +291,73 @@ class GuideExampleTest {
             )
             assertEquals(listOf("PRICE"), unchecked.checksNotPerformedHere?.toList(), price)
         }
+    }
+
+    /** A program that finds the listing by the proposal's own coordinate hands over the stranger's offer. */
+    @Test
+    @JsName("the_guide_s_provider_accepts_no_order_on_a_stranger_s_offer")
+    fun `the guide's provider accepts no order on a stranger's offer`() {
+        val shop = Shop()
+        val bait = shop.baitOf(shop.trade.buyer, "1000")
+        val cheat = shop.proposalBy(shop.trade.buyer, priceMsat = "1000", listing = bait)
+        assertRefused("NOT_BY_OFFER_AUTHOR", shop.answer(cheat, bait), "the stranger's price is the stranger's")
+        assertRefused("NOTHING_COMMITTED", shop.bill(), "no bill")
+    }
+
+    /** §8.1: a fee above the line waits for the user. */
+    @Test
+    @JsName("the_guide_s_provider_accepts_a_high_fee_once_the_user_confirmed_it")
+    fun `the guide's provider accepts a high fee once the user confirmed it`() {
+        val shop = Shop()
+        val dear = shop.proposalBy(shop.trade.buyer, feeBasisPoints = 10_000)
+        assertRefused("FEE_NOT_CONFIRMED", shop.answer(dear), "a fee of 100 percent")
+        shop.order().feeConfirmed = true
+        val answer = shop.answer(dear)
+        assertTrue(answer.ok.unsafeCast<Boolean>(), answer.reason.unsafeCast<String?>())
+    }
+
+    /** Nothing was sealed, so nobody has the bill: the same invoice again, and no other one beside it. */
+    @Test
+    @JsName("the_guide_s_provider_bills_again_after_the_signer_declined")
+    fun `the guide's provider bills again after the signer declined`() {
+        val shop = Shop()
+        shop.accept()
+        assertTrue(shop.bill().ok.unsafeCast<Boolean>(), "built, and never sealed")
+        val other = shop.trade.invoice(JsTradeWalkthroughTest.Trade.OTHER_PREIMAGE, OrderFixtures.TERMS.split.price)
+        assertRefused("ANOTHER_INVOICE_IS_OUT", shop.bill(invoice = other), "two invoices for one order")
+        shop.sendBill()
+        assertRefused("ALREADY_BILLED", shop.bill(), "a second bill")
+        val paid = shop.release(shop.trade.providerReceipt(JsTradeWalkthroughTest.Trade.PROVIDER_PREIMAGE))
+        assertTrue(paid.ok.unsafeCast<Boolean>(), paid.reason.unsafeCast<String?>())
+    }
+
+    /** The store refuses the amount, as the buyer's does, and the order takes the right invoice after it. */
+    @Test
+    @JsName("the_guide_s_provider_bills_again_after_a_wrong_amount")
+    fun `the guide's provider bills again after a wrong amount`() {
+        val shop = Shop()
+        shop.accept()
+        val wrong = shop.trade.invoice(JsTradeWalkthroughTest.Trade.OTHER_PREIMAGE, Msat.ofMsat(1_000L))
+        assertEquals("INVOICE_AMOUNT_MISMATCH", shop.keepBill(shop.bill(invoice = wrong)).reason)
+        assertRefused("ANOTHER_INVOICE_IS_OUT", shop.bill(), "the record still holds the wrong one")
+        js("(function (order) { delete order.invoice; })")(shop.order())
+        shop.sendBill()
+        val paid = shop.release(shop.trade.providerReceipt(JsTradeWalkthroughTest.Trade.PROVIDER_PREIMAGE))
+        assertTrue(paid.ok.unsafeCast<Boolean>(), paid.reason.unsafeCast<String?>())
+    }
+
+    /** A receipt that comes before the store is filled, as after a restart, is early and not another bill's. */
+    @Test
+    @JsName("the_guide_s_provider_reads_an_early_receipt_again")
+    fun `the guide's provider reads an early receipt again`() {
+        val shop = Shop()
+        shop.accept()
+        val built = shop.bill()
+        val receipt = shop.trade.providerReceipt(JsTradeWalkthroughTest.Trade.PROVIDER_PREIMAGE)
+        assertRefused("NO_STORED_REQUEST", shop.release(receipt), "nothing is stored")
+        assertTrue(shop.keepBill(built).ok)
+        val paid = shop.release(receipt)
+        assertTrue(paid.ok.unsafeCast<Boolean>(), paid.reason.unsafeCast<String?>())
     }
 
     /** The user bought under the id first, or sold under it first. */
