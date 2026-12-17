@@ -87,11 +87,14 @@ class ListingAgreementTest {
             return (built as? ListingOrderBuild.Built)?.let { OrderProposal.decode(RumorWriterFixtures.bound(it.event)) }
         }
 
-        fun provider(case: RumorWriterFixtures.Case): String = RumorWriterFixtures.pubkeyFor(case.index + PROVIDER_OFFSET)
+        /** Who answers [proposal]: the offer's author on an offer (§7.6), and on a request a bidder. */
+        fun provider(case: RumorWriterFixtures.Case, proposal: OrderProposal): String =
+            if (proposal.item.coordinate.kind != NenyaKind.REQUEST) proposal.item.coordinate.pubkey
+            else RumorWriterFixtures.pubkeyFor(case.index + PROVIDER_OFFSET)
 
         /** The provider's envelope: its own key, the buyer as `p`. */
         fun providerEnvelope(case: RumorWriterFixtures.Case, proposal: OrderProposal): RumorEnvelope =
-            RumorEnvelope(provider(case), case.envelope.createdAt + 1, listOf(PubkeyRef(proposal.buyer)))
+            RumorEnvelope(provider(case, proposal), case.envelope.createdAt + 1, listOf(PubkeyRef(proposal.buyer)))
 
         fun agree(listing: Listing, clock: NenyaClock, case: RumorWriterFixtures.Case, proposal: OrderProposal) =
             ListingOrderWriter.agreement(listing, clock, providerEnvelope(case, proposal), proposal)
@@ -156,7 +159,7 @@ class ListingAgreementTest {
         assertTrue(pairs.size >= 30, "${pairs.size} built proposal(s) is not a corpus")
         assertTrue(pairs.any { it.third.feeRecipient != null }, "§8.1's fee recipient must be drawn")
         assertTrue(pairs.any { it.third.terms.deliverBy != null }, "§7.5's `deliver_by` must be drawn")
-        assertTrue(pairs.all { it.third.buyer != provider(it.second) }, "the provider must not be the buyer")
+        assertTrue(pairs.all { it.third.buyer != provider(it.second, it.third) }, "the provider must not be the buyer")
         assertTrue(pairs.any { it.third.terms.expiration != null }, "§7.5's `expiration` must be drawn")
         assertTrue(pairs.any { it.third.terms.expiration == null }, "a proposal without one must be drawn too")
         assertTrue(
@@ -175,7 +178,7 @@ class ListingAgreementTest {
             val update = OrderStatusMessage.decode(RumorWriterFixtures.bound(event))
             assertEquals(OrderState.ACCEPTED, update.status, what)
             assertEquals(proposal.order, update.order, what)
-            val answer = assertIs<Acceptance.Accepted>(proposal.accepts(update, provider(case)), what)
+            val answer = assertIs<Acceptance.Accepted>(proposal.accepts(update, provider(case, proposal)), what)
             assertEquals(proposal.order, answer.order, what)
             assertTrue(answer.terms.namesTheSameDealAs(proposal.terms), what)
             accepted++
@@ -339,7 +342,7 @@ class ListingAgreementTest {
                 val at = proposal.terms.expiration!! - 1
                 val event = built(agree(listing, FakeClock(at), case, proposal), what).event
                 val update = OrderStatusMessage.decode(RumorWriterFixtures.bound(event))
-                assertIs<Acceptance.Accepted>(proposal.accepts(update, provider(case)), what)
+                assertIs<Acceptance.Accepted>(proposal.accepts(update, provider(case, proposal)), what)
                 seen++
             }
         }
@@ -416,6 +419,36 @@ class ListingAgreementTest {
             }
         }
         assertTrue(refused > 0, "no stranger's order on a request was attempted")
+    }
+
+    @JsName("an_order_on_an_offer_is_accepted_by_the_offer_s_author_alone")
+    @Test
+    fun `an order on an offer is accepted by the offer's author alone`() {
+        // The offer expired, so a writer that asked the deadline first would answer LISTING_EXPIRED.
+        val expired = listing(NenyaKind.OFFER, 0L)
+        val live = listing(NenyaKind.OFFER, null)
+        var refused = 0
+        for (case in PROPOSALS) {
+            val proposal = proposalAgainst(live, case) ?: continue
+            for (other in listOf(RumorWriterFixtures.pubkeyFor(case.index + PROVIDER_OFFSET), proposal.buyer)) {
+                val envelope = RumorEnvelope(other, case.envelope.createdAt + 1, listOf(PubkeyRef(proposal.buyer)))
+                val counting = CountingClock(Long.MAX_VALUE)
+                assertEquals(
+                    ListingOrderBuild.NotByOfferAuthor,
+                    ListingOrderWriter.agreement(expired, counting, envelope, proposal),
+                    "$case",
+                )
+                assertEquals(0, counting.reads, "$case: the provider is compared before the clock")
+                refused++
+            }
+            if (direct(case, proposal) !is RumorBuild.Built) continue
+            // §4.3 accepts uppercase on read, so a key is compared in lowercase.
+            val author = RumorEnvelope(
+                live.authorPubkey.uppercase(), case.envelope.createdAt + 1, listOf(PubkeyRef(proposal.buyer)),
+            )
+            built(ListingOrderWriter.agreement(live, FakeClock(before(proposal)), author, proposal), "$case")
+        }
+        assertTrue(refused > 0, "no acceptance of an order on a stranger's offer was attempted")
     }
 
     @JsName("a_price_that_is_not_the_offer_s_is_named_as_not_checked_and_refused_by_nothing")
@@ -516,7 +549,7 @@ class ListingAgreementTest {
     fun `the deadline is never judged against the agreement's created_at`() {
         val (listing, case, proposal) = pairs(DEADLINE).first { direct(it.second, it.third) is RumorBuild.Built }
         for (createdAt in listOf(0L, DEADLINE - 1, DEADLINE + 1_000_000L)) {
-            val envelope = RumorEnvelope(provider(case), createdAt, listOf(PubkeyRef(proposal.buyer)))
+            val envelope = RumorEnvelope(provider(case, proposal), createdAt, listOf(PubkeyRef(proposal.buyer)))
             val at = { reading: Long -> ListingOrderWriter.agreement(listing, FakeClock(reading), envelope, proposal) }
             assertEquals(
                 ListingOrderBuild.DeadlineRefused(DeadlineRefusal.LISTING_EXPIRED),
@@ -554,7 +587,7 @@ class ListingAgreementTest {
 
         val event = built(agree(listing, FakeClock(before(stranger)), case, stranger), "the respelled proposal").event
         assertEquals(lowercase, event.tags.single { it[0] == ChannelVocabulary.ITEM }[1])
-        val answer = stranger.accepts(OrderStatusMessage.decode(RumorWriterFixtures.bound(event)), provider(case))
+        val answer = stranger.accepts(OrderStatusMessage.decode(RumorWriterFixtures.bound(event)), provider(case, stranger))
         assertEquals(listOf(ChannelVocabulary.ITEM), assertIs<Acceptance.CounterProposal>(answer).divergentTerms)
     }
 }

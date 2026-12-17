@@ -126,6 +126,8 @@ class ChannelStructureTest {
             "ProposalDeadlineRefusal",
             // §7.5's buyer on a request, and what an agreement leaves its caller to compare (§7.6).
             "ListingOrderBuild\$NotFromRequestAuthor",
+            // §7.6's provider on an offer.
+            "ListingOrderBuild\$NotByOfferAuthor",
             "AgreementCheck",
             // T59's §6.1 private bid, read back.
             "PrivateBid",

@@ -194,6 +194,9 @@ public fun buildProposal(
  * `DELIVERY_PASSED` or `PROPOSAL_CANNOT_SAY` — when the `deliver_by` in [terms] does, and otherwise
  * exactly what [buildProposal] answers with `itemCoordinate` set to the listing's own. A page that
  * supplied no clock builds only against a listing carrying no `expiration`, without a `deliver_by`.
+ *
+ * It does not compare [envelope]'s author with a request's: only the request's author orders on it (§7.5),
+ * and [buildAgreementAgainst] refuses anybody else's order.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -260,8 +263,9 @@ public fun buildProposalForBid(
  * §7.6's acceptance of [proposalRumor] against [listing], through `ListingOrderWriter.agreement`.
  *
  * Refused with `reasonVocabulary` `"ListingOrderBuild"` and `reason` `FOR_ANOTHER_LISTING` when the
- * proposal's `item` names a different listing, or `NOT_FROM_REQUEST_AUTHOR` when the listing is a
- * request and somebody other than its author ordered on it (§7.5), then with `"DeadlineRefusal"` exactly
+ * proposal's `item` names a different listing, `NOT_FROM_REQUEST_AUTHOR` when the listing is a
+ * request and somebody other than its author ordered on it (§7.5), or `NOT_BY_OFFER_AUTHOR` when it is an
+ * offer and [envelope]'s author is not the offer's (§7.6), then with `"DeadlineRefusal"` exactly
  * as [buildProposalAgainst] is, then with `"ProposalDeadlineRefusal"` — `DELIVERY_PASSED`,
  * `PROPOSAL_EXPIRED` or `PROPOSAL_CANNOT_SAY` — when the proposal's own `deliver_by` or its `expiration`,
  * §7.5's deadline for acceptance, refuses against [environment]'s clock; otherwise exactly what
@@ -562,7 +566,7 @@ internal fun RumorBuild.asJsBuildResult(): JsBuildResult = when (this) {
 }
 
 /**
- * `ListingOrderBuild`'s seven cases. `private`, so it is no helper `JsSurfaceTest` has to count: it is
+ * `ListingOrderBuild`'s eight cases. `private`, so it is no helper `JsSurfaceTest` has to count: it is
  * the two `…Against` entry points' and [buildProposalForBid]'s shared tail and nothing else's.
  */
 private fun ListingOrderBuild.asListingOrderResult(): JsBuildResult = when (this) {
@@ -582,6 +586,13 @@ private fun ListingOrderBuild.asListingOrderResult(): JsBuildResult = when (this
         ChannelVocabulary.ITEM,
         null,
         "§7.5: only the author of a request orders on it, and this proposal was sealed by a different key",
+    )
+    ListingOrderBuild.NotByOfferAuthor -> jsRefused(
+        "NOT_BY_OFFER_AUTHOR",
+        "ListingOrderBuild",
+        ChannelVocabulary.ITEM,
+        null,
+        "§7.6: only the author of an offer accepts an order on it, and the envelope's author is a different key",
     )
     ListingOrderBuild.WrongParties -> jsRefused(
         "WRONG_PARTIES",

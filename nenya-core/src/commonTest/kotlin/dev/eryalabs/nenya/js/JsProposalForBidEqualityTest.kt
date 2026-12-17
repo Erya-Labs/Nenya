@@ -187,6 +187,8 @@ class JsProposalForBidEqualityTest {
                 assertNotNull(answer.detail, what)
                 "WRONG_PARTIES"
             }
+            ListingOrderBuild.NotByOfferAuthor ->
+                fail("$what: `proposalForBid` answers WRONG_PARTIES for a provider who is not the offer's author")
             ListingOrderBuild.NotFromRequestAuthor ->
                 fail("$what: `proposalForBid` answers WRONG_PARTIES for a buyer who is not the request's author")
             ListingOrderBuild.ForAnotherListing ->

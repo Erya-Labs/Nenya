@@ -1668,7 +1668,7 @@ class JsRefusalByValueTest {
         // Before the proposal's own deadline, so each hostile envelope is what the agreement refuses on.
         val beforeEither = JsEnvironment(nowSeconds = clockSaying((proposalExpiration - 1).toString()))
         val providerEnvelope = JsRumorEnvelope(
-            authorPubkey = SettlementFixtures.provider(0),
+            authorPubkey = offered.listing.authorPubkey,
             createdAtSeconds = (DEADLINE - 1).toString(),
             counterparties = arrayOf(arrayOf(proposalRumor.rumor.author)),
         )

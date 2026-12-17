@@ -93,6 +93,8 @@ class JsListingOrderEqualityTest {
                                 fail("$what: `proposal` reads its item off the listing and has no other to name")
                             ListingOrderBuild.WrongParties ->
                                 fail("$what: `proposal` is handed no bid, so it cannot say who the parties are")
+                            ListingOrderBuild.NotByOfferAuthor ->
+                                fail("$what: `proposal` writes a buyer's order and compares no provider")
                             ListingOrderBuild.NotFromRequestAuthor ->
                                 fail("$what: `proposal` writes the user's own order and compares no buyer")
                             is ListingOrderBuild.ProposalDeadlineRefused -> {

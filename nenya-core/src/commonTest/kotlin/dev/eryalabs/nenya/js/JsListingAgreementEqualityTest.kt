@@ -77,11 +77,14 @@ class JsListingAgreementEqualityTest {
             return (built as? ListingOrderBuild.Built)?.let { JsRumor(RumorWriterFixtures.attribute(it.event)) }
         }
 
-        fun providerEnvelope(case: RumorWriterFixtures.Case, buyer: String): RumorEnvelope = RumorEnvelope(
-            RumorWriterFixtures.pubkeyFor(case.index + PROVIDER_OFFSET),
-            case.envelope.createdAt + 1,
-            listOf(PubkeyRef(buyer)),
-        )
+        /** The envelope of who answers [rumor]: the offer's author on an offer (§7.6), and on a request a bidder. */
+        fun providerEnvelope(case: RumorWriterFixtures.Case, rumor: JsRumor): RumorEnvelope {
+            val item = OrderProposal.decode(RumorWriterFixtures.bound(rumor.rumor.encode())).item.coordinate
+            val provider = if (item.kind != NenyaKind.REQUEST) item.pubkey else bidder(case)
+            return RumorEnvelope(provider, case.envelope.createdAt + 1, listOf(PubkeyRef(buyerOf(rumor))))
+        }
+
+        fun bidder(case: RumorWriterFixtures.Case): String = RumorWriterFixtures.pubkeyFor(case.index + PROVIDER_OFFSET)
 
         fun buyerOf(rumor: JsRumor): String = rumor.rumor.author
 
@@ -89,7 +92,7 @@ class JsListingAgreementEqualityTest {
             buildAgreementAgainst(
                 listing = JsListing(listing),
                 environment = environment(reading),
-                envelope = JsBoundaryFixtures.crossed(providerEnvelope(case, buyerOf(rumor))),
+                envelope = JsBoundaryFixtures.crossed(providerEnvelope(case, rumor)),
                 proposalRumor = rumor,
             )
     }
@@ -114,7 +117,7 @@ class JsListingAgreementEqualityTest {
                             val proposal = OrderProposal.decode(RumorWriterFixtures.bound(rumor.rumor.encode()))
                             when (
                                 val expected = ListingOrderWriter.agreement(
-                                    handedIn, kotlinClock(reading), providerEnvelope(case, buyerOf(rumor)), proposal,
+                                    handedIn, kotlinClock(reading), providerEnvelope(case, rumor), proposal,
                                 )
                             ) {
                                 is ListingOrderBuild.Built -> {
@@ -166,6 +169,8 @@ class JsListingAgreementEqualityTest {
                                 }
                                 ListingOrderBuild.NotFromRequestAuthor ->
                                     fail("$what: every proposal here on a request is its author's")
+                                ListingOrderBuild.NotByOfferAuthor ->
+                                    fail("$what: every acceptance here on an offer is its author's")
                                 ListingOrderBuild.WrongParties ->
                                     fail("$what: `agreement` is handed no bid, so it cannot say who the parties are")
                             }
@@ -226,6 +231,25 @@ class JsListingAgreementEqualityTest {
         assertNull(answer.checksNotPerformedHere, "a refusal says nothing about what it did not check")
     }
 
+    @JsName("an_acceptance_on_a_stranger_s_offer_crosses_as_NOT_BY_OFFER_AUTHOR")
+    @Test
+    fun `an acceptance on a stranger's offer crosses as NOT_BY_OFFER_AUTHOR`() {
+        val offer = listing(NenyaKind.OFFER, null)
+        val (case, rumor) = PROPOSALS.firstNotNullOf { case -> proposalRumor(offer, case)?.let { case to it } }
+        val envelope = RumorEnvelope(bidder(case), case.envelope.createdAt + 1, listOf(PubkeyRef(buyerOf(rumor))))
+
+        val answer = buildAgreementAgainst(
+            JsListing(offer), environment(ListingFixtures.CREATED_AT), JsBoundaryFixtures.crossed(envelope), rumor,
+        )
+        assertFalse(answer.ok)
+        assertNull(answer.event)
+        assertEquals("NOT_BY_OFFER_AUTHOR", answer.reason)
+        assertEquals("ListingOrderBuild", answer.reasonVocabulary)
+        assertEquals("item", answer.tag)
+        assertNotNull(answer.detail)
+        assertNull(answer.checksNotPerformedHere, "a refusal says nothing about what it did not check")
+    }
+
     @JsName("an_order_at_another_price_than_the_offer_s_is_built_and_names_PRICE")
     @Test
     fun `an order at another price than the offer's is built and names PRICE`() {
@@ -272,7 +296,9 @@ class JsListingAgreementEqualityTest {
     fun `a rumor that is not a proposal is refused as a value`() {
         val listing = listing(ListingFixtures.KINDS[0], null)
         val case = PROPOSALS.first()
-        val envelope = providerEnvelope(case, case.envelope.authorPubkey)
+        val envelope = RumorEnvelope(
+            bidder(case), case.envelope.createdAt + 1, listOf(PubkeyRef(case.envelope.authorPubkey)),
+        )
 
         val chat = RumorWriterFixtures.built(RumorWriter.chat(case.envelope, case.order), "chat")
         val asChat = buildAgreementAgainst(

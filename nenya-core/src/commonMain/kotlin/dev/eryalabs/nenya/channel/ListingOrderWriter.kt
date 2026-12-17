@@ -21,7 +21,8 @@ import dev.eryalabs.nenya.wire.WireEvent
  *
  * [ForAnotherListing] is reachable only from [ListingOrderWriter.agreement]: `proposal` and
  * `proposalForBid` read their `item` off the listing they are handed, so they have no second
- * coordinate to disagree with. So is [NotFromRequestAuthor], the one about who sent the proposal.
+ * coordinate to disagree with. So are [NotFromRequestAuthor] and [NotByOfferAuthor], the two about who
+ * sent the proposal and who answers it.
  * [ProposalDeadlineRefused] is about the deadlines the order itself carries: `proposal` answers it for
  * the `deliver_by` it would write, `proposalForBid` for the `deliver_by` and `expiration` it would
  * write, and `agreement` for the proposal's own two. [WrongParties] is reachable only from
@@ -96,6 +97,21 @@ public sealed interface ListingOrderBuild {
     public object NotFromRequestAuthor : ListingOrderBuild {
 
         override fun toString(): String = "ListingOrderBuild.NotFromRequestAuthor"
+    }
+
+    /**
+     * The listing is an offer (`kind:30402`) and the key that was to accept the order is not the offer's
+     * author. Nothing was built and the clock was never read.
+     *
+     * §7.6: the provider of an order on an offer is the offer's author, and a buyer refuses an acceptance
+     * from any other key. A program that finds the listing by the proposal's own coordinate reaches this
+     * with a stranger's offer, whose price is the stranger's. On a request the provider is the bidder the
+     * buyer chose, whom the listing does not name, so nothing is refused there. Carries no value, because
+     * §12 item 11 keeps a counterparty pubkey out of a diagnostic.
+     */
+    public object NotByOfferAuthor : ListingOrderBuild {
+
+        override fun toString(): String = "ListingOrderBuild.NotByOfferAuthor"
     }
 
     /**
@@ -412,7 +428,8 @@ public object ListingOrderWriter {
     /**
      * §7.6's acceptance of [proposal] — a `kind:16` `type=3` carrying `status=accepted` — refused when
      * the proposal names another listing, when somebody other than its author orders on a request, when
-     * §5.6's deadline refuses, or when one of the proposal's own two does.
+     * somebody other than its author answers an order on an offer, when §5.6's deadline refuses, or when
+     * one of the proposal's own two does.
      *
      * Not named `accept…`: `OrderProposal.accepts` is §7.6's one answer to "were these terms
      * accepted", and `ChannelStructureTest` pins that name to it alone. This writes the message that
@@ -423,7 +440,9 @@ public object ListingOrderWriter {
      * 1. [proposal]'s `item` against [listing]'s coordinate. A different listing answers
      *    [ListingOrderBuild.ForAnotherListing], builds nothing and never reads the clock.
      * 2. On a request, [proposal]'s buyer against the request's author. Another key answers
-     *    [ListingOrderBuild.NotFromRequestAuthor], builds nothing and never reads the clock.
+     *    [ListingOrderBuild.NotFromRequestAuthor], builds nothing and never reads the clock. On an offer,
+     *    [envelope]'s author against the offer's. Another key answers [ListingOrderBuild.NotByOfferAuthor],
+     *    in the same way.
      * 3. `DeadlineGate.check(listing, null, clock)`, exactly as [proposal] makes it: anything but
      *    `Permitted` answers [ListingOrderBuild.DeadlineRefused] and builds nothing.
      * 4. The proposal's own two deadlines, where its terms carry one: a silent or negative clock answers
@@ -453,10 +472,10 @@ public object ListingOrderWriter {
      * instead, because §7.6 compares bytes and this writer re-spells what it decoded rather than
      * copying the stranger's bytes. That is the closed direction.
      *
-     * Nor does it check who [envelope]'s author is. The provider is the listing's author on an offer
-     * and the chosen bidder on a request, so the listing alone cannot say; `OrderProposal.accepts`
-     * refuses an acceptance sealed by anyone but the provider the buyer resolved. And it advances
-     * nothing: nothing in `dev.eryalabs.nenya.order` calls it.
+     * Nor does it check who [envelope]'s author is on a request. The provider there is the chosen bidder,
+     * so the listing cannot say; `OrderProposal.accepts` refuses an acceptance sealed by anyone but the
+     * provider the buyer resolved. And it advances nothing: nothing in `dev.eryalabs.nenya.order` calls
+     * it.
      *
      * @param listing the listing [proposal] was made against.
      * @param clock §3's clock seam, read at most once and only after the first two comparisons.
@@ -472,6 +491,9 @@ public object ListingOrderWriter {
         if (proposal.item.coordinate != listing.coordinate) return ListingOrderBuild.ForAnotherListing
         val onRequest = listing.coordinate.kind == NenyaKind.REQUEST
         if (onRequest && proposal.buyer != listing.coordinate.pubkey) return ListingOrderBuild.NotFromRequestAuthor
+        if (!onRequest && envelope.authorPubkey.lowercase() != listing.coordinate.pubkey) {
+            return ListingOrderBuild.NotByOfferAuthor
+        }
         val once = OneReading(clock)
         when (val gate = DeadlineGate.check(listing, null, once)) {
             DeadlineGate.Permitted -> Unit
