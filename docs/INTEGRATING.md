@@ -156,31 +156,32 @@ With a clock that answers today's time, a request that was paid last week is ref
 the receipt for it is refused `NO_STORED_REQUEST`, the paid order reads `COMMITTED`, and the next
 invoice the provider sends is accepted as if nothing had been paid.
 
-The following function rebuilds an order up to `paid`. The buyer's client and the provider's client use
-it in the same way, each with its own opened copies of the messages:
+A message can arrive before one it depends on, and count only once that one is there. Judge it at the
+time this device first saw it then too, or the rebuilt order can differ from the first one.
+
+The store of accepted payment requests has to be rebuilt with the order. A `JsAcceptedRequest` cannot be
+written to disk, so after a restart your `JsPaymentRequestStore` is empty. The following function
+rebuilds an order up to `paid` and puts its payment requests back into that store. The buyer's client and
+the provider's client use it in the same way, each with its own opened copies of the messages:
 
 ```js
 // `kept` lists the messages of one order in the order in which they counted, as { rumor, seenAt }.
 // `rumor` is what `open` answered. `seenAt` is the kept time: unix seconds, as a decimal string.
-// The proposal comes first and the provider's acceptance second.
-function rebuildOrder(kept, providerPubkey) {
+// The proposal comes first and, once the order is accepted, the provider's acceptance second.
+// `store` is your client's own JsPaymentRequestStore. It holds the order's payment requests afterwards.
+function rebuildOrder(kept, providerPubkey, store) {
   let now = null;
   const environment = new JsEnvironment(() => now); // answers the kept time, not today's
   const machine = new JsOrderMachine(environment);
-  const requests = new Map();
-  const store = new JsPaymentRequestStore(
-    (orderIdHex, payee) => requests.get(payee) ?? null,
-    (accepted) => requests.set(accepted.payee, accepted),
-    (orderIdHex, payee) => requests.delete(payee),
-  );
   const event = (type, requests, settlements) =>
     new JsOrderEvent(type, ...Array(10).fill(undefined), requests, settlements);
 
   const proposal = kept[0].rumor;
+  let order = openOrderFromProposal(machine, proposal).order;
+  if (kept.length === 1) return order; // nobody has answered the proposal yet
   const acceptance = kept[1].rumor;
   const { terms, buyer } = decodeProposal(proposal).proposal;
   const points = [proposalFeeSighting(proposal).sighting, acceptanceFeeSighting(acceptance).sighting];
-  let order = openOrderFromProposal(machine, proposal).order;
 
   for (const { rumor, seenAt } of kept.slice(1)) {
     now = seenAt;
@@ -191,7 +192,8 @@ function rebuildOrder(kept, providerPubkey) {
       step = stepOrderWithCommitment(machine, order, proposal, rumor, providerPubkey);
     } else if (rumor.messageType === "PAYMENT_REQUEST") {
       acceptPaymentRequest(rumor, proposal, acceptance, providerPubkey, store, environment, points, order);
-      step = stepOrder(machine, order, event("payment_requests_received", [...requests.values()]));
+      const requests = ["provider", "fee"].map((payee) => store.find(order.idHex, payee)).filter(Boolean);
+      step = stepOrder(machine, order, event("payment_requests_received", requests));
     } else if (rumor.kind === "RECEIPT") {
       const { settlement } = verifySettlement(rumor, store, terms, buyer);
       if (settlement?.evidenced) step = stepOrder(machine, order, event("receipts_verified", [], [settlement]));
@@ -202,11 +204,15 @@ function rebuildOrder(kept, providerPubkey) {
 }
 ```
 
-An order that was paid reads `PAID` here however long ago its invoices expired. Record the fee's receipt,
-and step a release, with the calls of steps 8 and 9 of [One trade, in order](#one-trade-in-order). After
-the rebuild, use your ordinary environment again, so that deadlines are judged at today's time. A device
-that has never seen the messages holds no kept times. It judges them at its own clock, so a request that
-has expired by then is refused there.
+An order that was paid reads `PAID` here however long ago its invoices expired. Rebuild every order
+before you read new messages from relays, and go on with the order and the same store. Steps 7 to 9 of
+[One trade, in order](#one-trade-in-order) read the store: with an empty one the buyer's true receipt is
+refused `NO_STORED_REQUEST`, and a second invoice from the provider is accepted as if it were the first.
+Record the fee's receipt, and step a release, with the calls of steps 8 and 9. A provider that still has
+to release the file calls `verifySettlement` again with the kept receipt, for the settlement that
+`buildReleaseAfterPayment` takes. After the rebuild, use your ordinary environment again, so that
+deadlines are judged at today's time. A device that has never seen the messages holds no kept times. It
+judges them at its own clock, so a request that has expired by then is refused there.
 
 `open` refuses a wrap that carries an `expiration` tag with `WRAP_HAS_EXPIRATION`, before it asks the
 signer for anything: relays and event stores delete such an event by themselves. Drop the message. A

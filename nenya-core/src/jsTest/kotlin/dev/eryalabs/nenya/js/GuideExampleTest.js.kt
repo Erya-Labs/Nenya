@@ -38,7 +38,11 @@ class GuideExampleTest {
         make.apply(null, exports.map { it.second }.toTypedArray())
     }
 
-    private fun stateOf(messages: List<JsKeptMessagesTest.Kept>, providerPubkey: String): String {
+    private fun rebuilt(
+        messages: List<JsKeptMessagesTest.Kept>,
+        providerPubkey: String,
+        store: JsFlowFixtures.CrossedStore = JsFlowFixtures.CrossedStore(),
+    ): JsOrder {
         val kept = messages.map { message ->
             val entry = js("({})")
             entry.rumor = message.rumor
@@ -46,7 +50,7 @@ class GuideExampleTest {
             entry
         }.toTypedArray()
         val rebuild = rebuildOrder
-        return rebuild(kept, providerPubkey).unsafeCast<JsOrder>().state
+        return rebuild(kept, providerPubkey, store.seam).unsafeCast<JsOrder>()
     }
 
     /** The control runs it with a time after the invoices expired in place of the kept one. */
@@ -55,10 +59,16 @@ class GuideExampleTest {
     fun `the guide's example rebuilds a paid order on both sides`() {
         val trade = JsTradeWalkthroughTest.Trade()
         for ((who, messages) in JsKeptMessagesTest.kept(trade, JsKeptMessagesTest.NOW)) {
-            assertEquals("PAID", stateOf(messages, trade.provider.key), who)
+            assertEquals("PAID", rebuilt(messages, trade.provider.key).state, who)
         }
         for ((who, messages) in JsKeptMessagesTest.kept(trade, JsKeptMessagesTest.AFTER_EXPIRY)) {
-            assertEquals("COMMITTED", stateOf(messages, trade.provider.key), "$who at today's time")
+            assertEquals("COMMITTED", rebuilt(messages, trade.provider.key).state, "$who at today's time")
         }
+    }
+
+    @Test
+    @JsName("the_store_the_guide_s_example_fills_takes_the_receipt_and_refuses_a_second_bill")
+    fun `the store the guide's example fills takes the receipt and refuses a second bill`() {
+        JsKeptMessagesTest.checkGoingOn(::rebuilt)
     }
 }

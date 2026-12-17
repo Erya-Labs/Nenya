@@ -1,11 +1,14 @@
 package dev.eryalabs.nenya.js
 
+import dev.eryalabs.nenya.order.OrderFixtures
+import dev.eryalabs.nenya.payment.Payee
 import dev.eryalabs.nenya.settlement.SettlementFixtures
 import dev.eryalabs.nenya.settlement.SettlementRejection
 import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
@@ -52,25 +55,91 @@ class JsKeptMessagesTest {
                 ),
             ).mapValues { (_, rumors) -> rumors.map { Kept(it, seenAt) } }
         }
+
+        /**
+         * What a program does with the store that [rebuild] filled, after a restart. Both sides were
+         * closed with the bill accepted and nothing paid: the buyer's true receipt then counts, and a
+         * second bill is refused. An order rebuilt as paid still takes the fee's receipt, and the
+         * provider can still build the release.
+         */
+        fun checkGoingOn(rebuild: (List<Kept>, String, JsFlowFixtures.CrossedStore) -> JsOrder) {
+            val trade = JsTradeWalkthroughTest.Trade()
+            val second = trade.send(
+                buildPaymentRequest(
+                    trade.providerEnvelope(),
+                    trade.orderIdHex,
+                    Payee.PROVIDER.token,
+                    trade.invoice(JsTradeWalkthroughTest.Trade.OTHER_PREIMAGE, OrderFixtures.TERMS.split.price),
+                ),
+                trade.provider,
+                trade.buyer,
+            )
+            for ((who, messages) in kept(trade, NOW)) {
+                val isBuyer = who == "the buyer"
+                val store = JsFlowFixtures.CrossedStore()
+                assertEquals("PROPOSED", rebuild(messages.take(1), trade.provider.key, store).state, who)
+
+                val order = rebuild(messages.dropLast(1), trade.provider.key, store)
+                assertEquals(if (isBuyer) "AWAITING_PAYMENT" else "COMMITTED", order.state, who)
+
+                val refused = acceptPaymentRequest(
+                    if (isBuyer) second.toRecipient else second.toSelf,
+                    messages[0].rumor,
+                    messages[1].rumor,
+                    trade.provider.key,
+                    store.seam,
+                    trade.environment,
+                    order = order,
+                )
+                assertEquals(SettlementRejection.REQUEST_ALREADY_STORED.name, refused.reason, who)
+
+                val receipt = verifySettlement(messages.last().rumor, store.seam, trade.buyerTerms, trade.buyer.key)
+                val settlement = receipt.settlement ?: fail("$who: the true receipt must verify: ${receipt.reason}")
+                val proven = JsOrderEvent(type = "receipts_verified", settlements = arrayOf(settlement))
+                assertEquals("PAID", trade.step(order, proven).state, who)
+            }
+
+            val store = JsFlowFixtures.CrossedStore()
+            val atProvider = kept(trade, NOW).getValue("the provider")
+            assertEquals("PAID", rebuild(atProvider, trade.provider.key, store).state)
+            val again = verifySettlement(atProvider.last().rumor, store.seam, trade.providerTerms, trade.buyer.key)
+            val release = trade.releaseOn(again.settlement ?: fail("the receipt must verify again: ${again.reason}"))
+            assertTrue(release.ok, "${release.reason} — ${release.detail}")
+
+            val buyerStore = JsFlowFixtures.CrossedStore()
+            val paid = rebuild(kept(trade, NOW).getValue("the buyer"), trade.provider.key, buyerStore)
+            assertTrue(paid.feeOpen)
+            val fee = verifyFeeReceipt(
+                trade.feeReceipt().toSelf,
+                buyerStore.seam,
+                paid,
+                arrayOf(trade.proposalSighting, trade.acceptanceSighting, trade.feeRequestSighting),
+            )
+            val settlement = fee.settlement ?: fail("the fee's receipt must verify: ${fee.reason}")
+            assertEquals(false, recordFeeReceipt(paid, settlement).order?.feeOpen)
+        }
     }
 
     private val refusals = mutableListOf<String?>()
 
-    private fun rebuilt(kept: List<Kept>, providerPubkey: String): JsOrder {
+    private fun rebuilt(
+        kept: List<Kept>,
+        providerPubkey: String,
+        store: JsFlowFixtures.CrossedStore = JsFlowFixtures.CrossedStore(),
+    ): JsOrder {
         var now = 0L
         val environment = JsEnvironment(nowSeconds = { now.toString() })
         val machine = JsOrderMachine(environment)
-        val store = JsFlowFixtures.CrossedStore()
-        val requests = mutableListOf<JsAcceptedRequest>()
 
         val proposal = kept[0].rumor
+        var order = openOrderFromProposal(machine, proposal).order ?: fail("the order must open")
+        if (kept.size == 1) return order
         val acceptance = kept[1].rumor
         val read = decodeProposal(proposal).proposal ?: fail("the kept proposal must read")
         val points = arrayOf(
             assertNotNull(proposalFeeSighting(proposal).sighting),
             assertNotNull(acceptanceFeeSighting(acceptance).sighting),
         )
-        var order = openOrderFromProposal(machine, proposal).order ?: fail("the order must open")
 
         for (message in kept.drop(1)) {
             now = message.seenAt
@@ -87,7 +156,7 @@ class JsKeptMessagesTest {
                         rumor, proposal, acceptance, providerPubkey, store.seam, environment, points, order,
                     )
                     refusals += answer.reason
-                    answer.request?.let { requests += it }
+                    val requests = Payee.entries.mapNotNull { store.find(order.idHex, it.token) }
                     stepOrder(
                         machine,
                         order,
@@ -125,5 +194,11 @@ class JsKeptMessagesTest {
                 assertEquals(setOf<String?>(SettlementRejection.INVOICE_EXPIRED.name), refusals.toSet(), who)
             }
         }
+    }
+
+    @Test
+    @JsName("the_store_of_a_rebuilt_order_takes_the_receipt_and_refuses_a_second_bill")
+    fun `the store of a rebuilt order takes the receipt and refuses a second bill`() {
+        checkGoingOn(::rebuilt)
     }
 }
