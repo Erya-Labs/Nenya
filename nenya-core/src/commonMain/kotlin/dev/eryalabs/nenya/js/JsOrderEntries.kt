@@ -148,6 +148,30 @@ public fun stepOrder(
 }
 
 /**
+ * Records a verified fee receipt on the order, through `OrderMachine.recordFeeReceipt`.
+ *
+ * The order does not move: the answer's `order` is in the state it was in, with
+ * [JsOrder.feeReceiptVerified] true and [JsOrder.feeOpen] false. Legal in `awaiting_payment`, `paid`,
+ * `released` and `settled`, so before or after `paid` (§8.5, §9.2).
+ *
+ * @param order the order as it stands.
+ * @param settlement the fee receipt, as [verifyFeeReceipt] answered it. An unverified one is
+ *   [JsCrossing.UNCONSTRUCTIBLE_VALUE], as it is for `receipts_verified`.
+ */
+@OptIn(ExperimentalJsExport::class)
+@JsExport
+public fun recordFeeReceipt(order: JsOrder, settlement: JsSettlement): JsOrderOutcome =
+    jsGuarded({ JsOrderOutcome(null, it) }) {
+        JsOrderOutcome(
+            OrderMachine().recordFeeReceipt(
+                order.order,
+                crossedPaymentEvidence(settlement, "recordFeeReceipt.settlement"),
+            ),
+            null,
+        )
+    }
+
+/**
  * §11.2's status rows stepped from the sealed `type=3` itself, its sender and order read off the
  * messages. T76.
  *
@@ -810,10 +834,19 @@ public class JsOrder internal constructor(internal val order: Order) {
     public val feeConfirmationRequired: Boolean get() = order.terms.split.term.confirmationRequired
 
     /**
-     * True exactly when §8.3's split requires a `payee=fee` invoice and receipt at all — in the
-     * buyer's order, whose `paid` waits for that receipt; a provider's release does not (§9.2).
+     * True exactly when §8.3's split requires a `payee=fee` invoice at all. The buyer's order waits
+     * for that invoice at `committed`, and waits for its receipt nowhere (§9.2): see [feeOpen].
      */
     public val feePayeeRequired: Boolean get() = order.terms.split.feePayeeRequired
+
+    /** True when a fee receipt of this order was verified and recorded. See [recordFeeReceipt]. */
+    public val feeReceiptVerified: Boolean get() = order.feeReceiptVerified
+
+    /**
+     * True when this order owes a fee, has reached `awaiting_payment`, and holds no fee receipt. A
+     * `paid`, `released` or `settled` order can answer true. See `Order.feeOpen`.
+     */
+    public val feeOpen: Boolean get() = order.feeOpen
 
     /** §5.3's `expiration` of the accepted terms, unix seconds as a decimal string, or `null`. */
     public val expirationSeconds: String? get() = JsDecimal.ofOrNull(order.terms.expiration)
@@ -924,7 +957,10 @@ public class JsOrderOutcome internal constructor(
     /** `"advanced"` or `"refused"`. */
     public val kind: String get() = if (outcome is OrderOutcome.Advanced) "advanced" else "refused"
 
-    /** True exactly when the event was legal from this state and the order moved (§11.2). */
+    /**
+     * True exactly when the event was legal from this state and the order moved (§11.2), or when
+     * [recordFeeReceipt] recorded the receipt.
+     */
     public val ok: Boolean get() = outcome is OrderOutcome.Advanced
 
     /**
@@ -1094,8 +1130,10 @@ public class JsOrderEvent public constructor(
     public val requests: Array<JsAcceptedRequest> = emptyArray(),
 
     /**
-     * §9.2's verified receipts, for `receipts_verified` — from [verifySettlement] or
-     * [verifyFeeReceipt].
+     * §9.2's verified receipts, for `receipts_verified` — the provider's, from [verifySettlement].
+     *
+     * Offer it as soon as it verifies. The order does not wait for the fee's, which goes to
+     * [recordFeeReceipt]; one from [verifyFeeReceipt] may be in this array beside the provider's.
      *
      * Each must be `evidenced`: `OrderEvent.ReceiptsVerified` takes §9.2 **evidence**, and §9.4's
      * `Unverified` is the statement that a receipt evidences nothing. One that crossed unverified
@@ -1333,13 +1371,16 @@ internal fun JsRefusal.deliveryFailure(): DeliveryFailure? =
     }
 
 /** §9.2's evidence from a crossed settlement, which must be `Evidenced` and not §9.4's `Unverified`. */
-private fun crossedPaymentEvidence(crossed: JsSettlement): Settlement.Evidenced =
+private fun crossedPaymentEvidence(
+    crossed: JsSettlement,
+    field: String = "receipts_verified.settlements",
+): Settlement.Evidenced =
     crossed.settlement as? Settlement.Evidenced ?: throw JsCrossing(
         JsCrossing.UNCONSTRUCTIBLE_VALUE,
-        "receipts_verified.settlements",
-        "§11.2's `awaiting_payment → paid` row takes §9.2 evidence, and §9.4 says a receipt on a " +
+        field,
+        "a receipt moves an order, or is recorded on one, only as §9.2 evidence, and §9.4 says a receipt on a " +
             "rail NENYA-1 v1 defines no verification rule for MUST be treated as unverified — so " +
-            "an unverified settlement is not a value that row can be offered; it is reported here " +
+            "an unverified settlement is not a value an order can be offered; it is reported here " +
             "rather than dropped, because dropping it would turn \"this rail has no rule\" into " +
             "\"this receipt was never offered\"",
     )

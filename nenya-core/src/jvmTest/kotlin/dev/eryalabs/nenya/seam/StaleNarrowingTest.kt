@@ -358,26 +358,12 @@ class StaleNarrowingTest {
             ) to "About a deadline in the future; a statement of §11.2's vocabulary, not of a missing feature.",
             at(
                 "order/OrderMachine.kt",
-                "/** §11.2 — not every required receipt has verified yet. The order stays `awaiting_payment`. */",
-            ) to "About one order's progress, not about this library's capabilities.",
-            at(
-                "order/OrderMachine.kt",
-                "* provenance — the hash parsed out of each invoice — which nothing here does yet. This check",
-            ) to
-                "Still true: §9.2 check 3's extraction is the settlement package's and the order " +
-                    "machine does not perform it; decision B keeps the order out of `paid` for it.",
-            at(
-                "order/OrderMachine.kt",
                 "* yet\"; this one says \"never, on the readings this library has\".",
             ) to "Contrasts two refusals; the `yet` is the other one's wording, not a narrowing here.",
             at(
                 "order/OrderMachine.kt",
                 "* checks this library cannot yet perform, so a client can say \"the invoice amount was",
             ) to "Still true: §9.2 checks this library does not perform remain reported as not performed (§17).",
-            at(
-                "order/OrderMachine.kt",
-                "*   performed\" to a caller who had simply not sent the fee receipt yet — true, useless, and it",
-            ) to "About a caller's missing message, not about a missing feature.",
             at(
                 "order/OrderState.kt",
                 "* looks like a success. There is no listing codec yet; when there is, it is a separate",

@@ -167,6 +167,25 @@ class PaymentWriterReleaseTest {
         )
     }
 
+    /**
+     * §9.2, revision `1.18`: the provider's own receipt for its own invoice passes every numbered
+     * check, and releases nothing, because it was not sealed by the key the release is addressed to.
+     */
+    @Test
+    @JsName("a_receipt_the_provider_sealed_itself_is_refused_as_receipt_not_from_buyer")
+    fun `a receipt the provider sealed itself is refused as RECEIPT_NOT_FROM_BUYER`() {
+        for (author in listOf(
+            SettlementFixtures.provider(OrderFixtures.ORDER_INDEX),
+            SettlementFixtures.feeRecipient(OrderFixtures.ORDER_INDEX),
+            SettlementFixtures.stranger(OrderFixtures.ORDER_INDEX),
+        )) {
+            assertRefused(
+                SettlementRejection.RECEIPT_NOT_FROM_BUYER,
+                payment = OrderFixtures.receiptSealedBy(author),
+            )
+        }
+    }
+
     /** The checks run in the documented order: the first that fails is the one reported. */
     @Test
     @JsName("the_release_refusals_are_reported_in_their_documented_order")

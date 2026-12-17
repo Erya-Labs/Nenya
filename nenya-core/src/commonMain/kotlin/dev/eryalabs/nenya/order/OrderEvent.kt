@@ -689,7 +689,7 @@ public sealed interface OrderEvent {
      *
      * ### Verified is not sufficient: the checks must have been performed (decision B)
      *
-     * This event carrying one `Settlement.Evidenced` per required payee no longer means the order
+     * This event carrying the provider's `Settlement.Evidenced` does not by itself mean the order
      * will advance. §9.2 requires **all** of its checks before a payment may be treated as made,
      * and `OrderMachine.receipts` refuses with
      * [TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED] when any check that applies to these
@@ -702,10 +702,12 @@ public sealed interface OrderEvent {
     public class ReceiptsVerified(
 
         /**
-         * One verified receipt per required payee (§9.2, §11.2), each naming **this** order.
+         * The provider's verified receipt (§9.2, §11.2), and the fee recipient's if the caller has
+         * it, each naming **this** order.
          *
-         * Must cover exactly the required set: a missing one leaves the order `awaiting_payment`
-         * — more receipts may still arrive — and a surplus one is refused, since §8.6 says a fee
+         * Without the provider's the order stays `awaiting_payment`. The fee recipient's is not
+         * waited for (revision `1.18`): offer the provider's alone as soon as it verifies, and give
+         * the fee's to `OrderMachine.recordFeeReceipt`. A surplus one is refused, since §8.6 says a fee
          * receipt whose expected amount is `0` MUST be rejected and §8.1 says the same of every
          * fee receipt for an order proposed with no `fee` tag. A receipt naming another order is
          * refused before any of that ([TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER]).

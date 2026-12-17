@@ -302,7 +302,7 @@ class IntegrationGuideTest {
 
         /**
          * T102: the refusal each buyer step's prose must name — step 9 the early release's, which a
-         * buyer's order still `awaiting_payment` answers because the provider does not wait for the fee.
+         * buyer's order still `awaiting_payment` answers because the provider checks the receipt itself.
          */
         val BUYER_STEP_REFUSALS: Map<Int, String> = mapOf(
             9 to "RELEASE_ORDER_NOT_PAID",
@@ -866,7 +866,7 @@ class IntegrationGuideTest {
 
     /**
      * T102: the buyer's step 9 names `RELEASE_ORDER_NOT_PAID`, the refusal an early release meets while
-     * the buyer's order awaits the fee, and that name is a published constant.
+     * the buyer's order is not yet `paid`, and that name is a published constant.
      */
     @Test
     fun `the buyer's release step names the early release's refusal`() {

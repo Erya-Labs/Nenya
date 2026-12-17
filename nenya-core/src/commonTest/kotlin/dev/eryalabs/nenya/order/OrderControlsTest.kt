@@ -206,15 +206,15 @@ class OrderControlsTest {
         assertEquals(TransitionRejection.PAYMENT_REQUEST_NOT_REQUIRED, refusal.reason)
     }
 
-    /** A required receipt still outstanding leaves the order where it was, with a named reason. */
-    @JsName("an_incomplete_receipt_set_leaves_the_order_awaiting_payment")
+    /** The fee receipt without the provider's leaves the order where it was, with a named reason. */
+    @JsName("a_fee_receipt_alone_leaves_the_order_awaiting_payment")
     @Test
-    fun `an incomplete receipt set leaves the order awaiting_payment`() {
+    fun `a fee receipt alone leaves the order awaiting_payment`() {
         val orders = OrderFixtures.orders()
         val refusal = OrderFixtures.refusal(
             machine,
             orders.getValue(OrderState.AWAITING_PAYMENT),
-            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receipt(Payee.PROVIDER))),
+            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receipt(Payee.FEE))),
         )
         assertEquals(TransitionRejection.RECEIPTS_INCOMPLETE, refusal.reason)
         assertEquals(OrderState.AWAITING_PAYMENT, refusal.order.state)
@@ -224,10 +224,11 @@ class OrderControlsTest {
      * §8.6's non-custodial rule, in the form this library can actually enforce today: one payment
      * offered as evidence of two.
      *
-     * Two distinct invoices cannot share a payment hash, so a receipt set in which the provider
+     * Two honest invoices never share a payment hash, so a receipt set in which the provider
      * and the fee recipient present the **same** hash and the **same** preimage is a single
      * payment being counted twice — the split-a-combined-invoice shape §8.6 says NENYA-1 has no
-     * version of.
+     * version of. `AcceptedPaymentRequest.accept` refuses the second such invoice, so the two
+     * receipts here were verified against two stores.
      *
      * ### Neither check 1 nor check 3 subsumes it, and both now run
      *
@@ -236,7 +237,7 @@ class OrderControlsTest {
      * nothing about the other receipt in the set.
      *
      * Both pass check 3 too, and that is the half worth stating since the operand stopped being a
-     * parameter. The fixture's two invoices at one stream carry the **same** `p` — two real
+     * parameter. The fixture's two invoices here carry the **same** `p` — two real
      * invoices for two different amounts, derived from one preimage by the composer decision D
      * requires, so nothing here is typed — and each receipt proves that one preimage against its
      * own invoice's own field. Check 3 asks whether the proof hashes to the hash this invoice
@@ -246,9 +247,9 @@ class OrderControlsTest {
     @JsName("one_payment_offered_as_evidence_for_both_payees_is_refused")
     @Test
     fun `one payment offered as evidence for both payees is refused`() {
-        // The same preimage stream for both payees, so the two receipts prove one payment.
+        // The fee's is drawn from the provider's preimage, so the two receipts prove one payment.
         val provider = OrderFixtures.receipt(Payee.PROVIDER, stream = 0)
-        val fee = OrderFixtures.receipt(Payee.FEE, stream = 0)
+        val fee = OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT)
         assertEquals(
             provider.payment.paymentHash,
             fee.payment.paymentHash,
@@ -262,7 +263,7 @@ class OrderControlsTest {
         )
         assertNotEquals(
             OrderFixtures.invoice(OrderFixtures.ORDER_INDEX, Payee.PROVIDER),
-            OrderFixtures.invoice(OrderFixtures.ORDER_INDEX, Payee.FEE),
+            OrderFixtures.invoice(OrderFixtures.ORDER_INDEX, Payee.FEE, OrderFixtures.PROVIDERS_PAYMENT),
             "§8.6's two separate invoices: if these were one string, check 1 would have caught " +
                 "this set on its own and the refusal under test would prove nothing",
         )
@@ -295,7 +296,7 @@ class OrderControlsTest {
             OrderEvent.ReceiptsVerified(
                 setOf(
                     OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receipt(Payee.FEE, stream = 0),
+                    OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
                 ),
             ),
         )

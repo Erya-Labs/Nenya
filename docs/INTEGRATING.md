@@ -137,6 +137,20 @@ const store = new JsPaymentRequestStore(
 `acceptPaymentRequest` hands `store` the record it made. `verifySettlement` and `verifyFeeReceipt`
 read it back through `find`. Keep it out of anything unencrypted: an order id is private (§12).
 
+### Messages you have counted
+
+The library keeps no messages. Your client does, and once it has counted one it has to go on counting
+it (§7.1). The sender of a gift wrap holds the wrap's throwaway key, so it can sign a deletion request
+(`kind:5`) for a message it sent you, and relays and local event stores honour that. Keep every opened
+message that an order's state rests on in storage of your own that no relay event removes from, and
+rebuild an order from there. Do not rebuild it only from what relays return now.
+
+`open` refuses a wrap that carries an `expiration` tag with `WRAP_HAS_EXPIRATION`, before it asks the
+signer for anything: relays and event stores delete such an event by themselves. Drop the message. A
+proposal's own `expiration` tag, inside the rumor, is a term of the order and is read as before. If you
+keep opened rumors in an event store that deletes events by that tag, such a proposal disappears from
+it, so keep it elsewhere.
+
 ---
 
 ## How values cross
@@ -310,7 +324,9 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    the order came from a bid, add the bid's point too: get it from `bidFeeSighting` for a public bid or
    `privateBidFeeSighting` for a private one. A bid with no `fee` tag gives a sighting with no `feeTag`,
    which the comparison skips (§8.4). Then the buyer steps the order with `payment_requests_received`,
-   passing the accepted records.
+   passing the accepted records. An invoice with the payment hash of the one already stored for the
+   other payee is refused `INVOICE_STORED_FOR_OTHER_PAYEE` (§8.6): one payment can settle only one of
+   the two. Do not pay it. The wait for a fee request then goes on, and the user can cancel.
 
    An order whose `fee_msat` is not `0` does not pass `committed` without the fee request (§8.8).
    Pay nothing before then. The text after step 10 says what to show while the order waits.
@@ -319,16 +335,36 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
 8. **Pay and check the receipts** (§9). The buyer pays each invoice with its own wallet, builds
    `buildReceipt` for each payment, then seals and sends it. The buyer opens its own `toSelf` copy of
    each receipt and checks it against the stored request. For the provider's payment, use
-   `verifySettlement` with the proposal's `terms` you kept in step 4. For the fee, use
+   `verifySettlement` with the proposal's `terms` you kept in step 4 and the buyer's own key as
+   `buyerPubkey`. A receipt counts only when the buyer sealed it (§9.2): the provider knows the
+   preimage of its own invoice before anybody pays it, so one sealed by any other key is refused
+   `RECEIPT_NOT_FROM_BUYER`. Read `settlement.evidenced` on the answer, not `ok`. Then the buyer steps the
+   order with `receipts_verified`, passing that settlement alone, as soon as it has it. The order enters
+   `paid` on the provider's receipt and does not wait for the fee's (§11.2). Read `stepOrder`'s answer
+   rather than assuming the order moved.
+
+   The fee's receipt is checked and recorded on its own, before or after that. Use
    `verifyFeeReceipt` with the order and `earlierPoints`: step 7's sightings plus the fee payment
    request's (`FEE_PAYMENT_REQUEST`), from `paymentRequestFeeSighting`. Give it the fee request, the
    proposal, the acceptance and the provider's key. It reads the request against that acceptance, as step
-   7's acceptance of the request did, and compares its `fee` tag with no other point. Read `settlement.evidenced` on each answer, not `ok`. Then the buyer
-   steps the order with `receipts_verified`, passing those settlements. The buyer's order enters `paid` only
-   once the provider's receipt and any fee receipt are verified (§11.2), so read `stepOrder`'s answer
-   rather than assuming the order moved.
+   7's acceptance of the request did, and compares its `fee` tag with no other point. The order can be
+   `awaiting_payment`, `paid`, `released` or `settled`. When `settlement.evidenced` is true, hand the
+   settlement to `recordFeeReceipt`, which answers the order in the same state with the receipt recorded:
 
-   Calls: `buildReceipt`, `seal`, `open`, `verifySettlement`, `paymentRequestFeeSighting`, `verifyFeeReceipt`, `stepOrder`.
+   ```js
+   const fee = verifyFeeReceipt(feeReceipt, store, order, earlierPoints);
+   if (fee.ok && fee.settlement.evidenced) {
+     const recorded = recordFeeReceipt(order, fee.settlement);
+     if (recorded.ok) order = recorded.order; // same state, order.feeOpen is now false
+   }
+   ```
+
+   While `feeOpen` on the order is true, the fee is owed and no receipt for it has been recorded. A
+   `paid`, `released` or `settled` order can answer true, so show it as a fee that is still open, next to
+   the order's state and not in place of it. A fee invoice that cannot be paid keeps the order from
+   nothing.
+
+   Calls: `buildReceipt`, `seal`, `open`, `verifySettlement`, `stepOrder`, `paymentRequestFeeSighting`, `verifyFeeReceipt`, `recordFeeReceipt`.
 9. **Release** (§10.3). The provider builds `buildReleaseAfterPayment` from its own commitment and
    the settlement its own `verifySettlement` call answered for the buyer's receipt of its invoice. It
    is refused unless that settlement is evidenced, is the provider's payment and is for the
@@ -342,7 +378,7 @@ them. Where a step names two calls as alternatives, both are listed. `seal` and 
    A release whose values differ from the commitment moves the order to `disputed`, so read the
    answer's state rather than assuming `released`.
    A release can arrive while the buyer's order is still `awaiting_payment`, because the provider
-   does not wait for the fee; `stepOrderWithRelease` then refuses it `RELEASE_ORDER_NOT_PAID`. Keep
+   checks the receipt for itself; `stepOrderWithRelease` then refuses it `RELEASE_ORDER_NOT_PAID`. Keep
    the release, and step the order with it once the order is `paid`, before any deadline check (§10.3).
 
    Calls: `verifySettlement`, `buildReleaseAfterPayment`, `buildRelease`, `seal`, `open`, `stepOrderWithRelease`.
@@ -451,7 +487,9 @@ own messages from their `toSelf` copies. Keep each one.
 
    Calls: `buildPaymentRequest`, `seal`, `open`, `acceptPaymentRequest`.
 5. **Check the buyer's receipt** (§9.2). When the buyer's receipt for your invoice arrives, open it
-   and check it with `verifySettlement`, giving it your store and the proposal's `terms` from step 2.
+   and check it with `verifySettlement`, giving it your store, the proposal's `terms` from step 2 and
+   the proposal's `buyer` as `buyerPubkey`, so that a receipt from any other key is refused
+   `RECEIPT_NOT_FROM_BUYER`.
    Your acceptance copied those terms, so they are the terms you accepted. Read
    `settlement.evidenced` on the answer, not `ok`: a receipt on a rail with no evidence rule, such as
    `bitcoin`, is answered `ok` and evidences nothing (§9.4). Your wallet saying "paid" is not
@@ -462,7 +500,8 @@ own messages from their `toSelf` copies. Keep each one.
    from step 3, the settlement step 5 answered, and the key and nonce you encrypted the file with. It
    copies the order and the commitment's values, so do not type them again. It is refused, and builds
    nothing, unless the settlement is evidenced, is the provider's payment, and is for the commitment's
-   order, and unless the commitment was sealed by the author you are building as. The fee invoice and
+   order, unless the commitment was sealed by the author you are building as, and unless the receipt
+   was sealed by a key the release is addressed to, which is the buyer's. The fee invoice and
    the fee receipt pass only between the buyer and the fee recipient. This call does not ask for them,
    and the release does not wait for the fee. A free order, with a price of `0`, has no payment to check, and `buildReleaseAfterPayment`
    refuses it: build its release with `buildRelease` instead, skipping steps 4 and 5. Seal and send the
@@ -671,8 +710,9 @@ well. No check in the library removes any of them:
 your client. `notPerformedHere` lists everything the library leaves undone, and `report` is the same
 statement as text. Read it before you ship, and do not tell your users the library checks something
 it reports as not performed. The library does not enforce a fee. A provider can build a release with
-no fee paid, and a buyer can read a release while its own order is not `paid`; the order state
-reports what that party verified, not whether the file was delivered.
+no fee paid, a buyer's order can be `paid` with the fee still open, and a buyer can read a release
+while its own order is not `paid`; the order state reports what that party verified, not whether the
+file was delivered.
 
 Some results also report what was not done on that call. For example, `seal`'s answer carries
 `notPerformedHere`, naming any signature check your environment could not perform. Show those, too.
@@ -734,6 +774,7 @@ Every function the JavaScript build exports, each listed once. The parameters an
 - `acceptPaymentRequest` — accepts a payment request against the proposal and acceptance, and stores it (§8.6).
 - `verifySettlement` — checks a payment receipt against the stored payment request (§9.2).
 - `verifyFeeReceipt` — the same, for the buyer's check of its own fee payment; it reads the buyer's order (§8.5, §9.2).
+- `recordFeeReceipt` — records a verified fee receipt on the buyer's order, whose state it leaves as it is (§9.2).
 - `bidFeeSighting` — the `fee` tag of a decoded public bid, as a `BID` sighting for `earlierPoints` (§8.4).
 - `privateBidFeeSighting` — the same, for a private bid read from an opened rumor (§6.1, §8.4).
 - `proposalFeeSighting` — the `fee` tag of an order proposal read from an opened rumor, as an `ORDER_PROPOSAL` sighting (§7.5, §8.4).

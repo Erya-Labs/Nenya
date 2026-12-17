@@ -56,6 +56,11 @@ import kotlin.js.JsExport
  *   [receipt]'s own order's terms is **not** checked here, exactly as it is not on the JVM: see
  *   `Settlement.verify`'s own note, and `TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER` one layer
  *   up, which is what stops a receipt from another thread moving an order.
+ * @param buyerPubkey the order's buyer, as 64 hex characters — the `author` [open] gave for the
+ *   proposal. A receipt another key sealed is refused `RECEIPT_NOT_FROM_BUYER`: a payee can write a
+ *   receipt for its own invoice without being paid (§9.2). Pass it wherever the page knows it.
+ *   [stepOrder] and [buildReleaseAfterPayment] check the same thing again; a page that counts a
+ *   receipt in any other way and left this out has not checked it.
  */
 @OptIn(ExperimentalJsExport::class)
 @JsExport
@@ -63,12 +68,14 @@ public fun verifySettlement(
     receipt: JsRumor,
     store: JsPaymentRequestStore,
     terms: JsOrderTerms,
+    buyerPubkey: String? = null,
 ): JsSettlementResult = jsGuarded({ JsSettlementResult(null, it) }) {
     JsSettlementResult(
         Settlement.verify(
             receipt = PaymentReceipt.decode(receipt.asBoundRumor("kind:17 payment receipt")),
             store = store.asPaymentRequestStore(),
             split = terms.asOrderTerms().split,
+            buyer = buyerPubkey,
         ),
         null,
     )
@@ -77,11 +84,12 @@ public fun verifySettlement(
 /**
  * §9.2 check 6, whole, on top of everything [verifySettlement] does — the `payee=fee` path.
  *
- * This is the buyer's check, for the buyer's own order: the buyer's `paid` waits for it, and a
- * provider's release does not (§9.2, §11).
+ * This is the buyer's check, for the buyer's own order. Neither the buyer's `paid` nor a provider's
+ * release waits for it (§9.2, §11): call it whenever the receipt is there, in `awaiting_payment` or
+ * any of `paid`, `released` and `settled`, and give the answer to [recordFeeReceipt].
  *
  * Check 6 is the one §9.2 obligation with three sub-checks — §8.4's fee term byte-identical across
- * every point, §8.7's sealing key, and §8.5's `awaiting_payment` precondition read from the order
+ * every point, §8.7's sealing key, and §8.5's state precondition read from the order
  * rather than from a `status` token a counterparty chose — and all three are performed by
  * `Settlement.verifyFeeReceipt` and none by this function. A provider receipt handed here is
  * refused `PAYEE_IS_NOT_FEE` by that call, not by this one.

@@ -6,10 +6,12 @@ import dev.eryalabs.nenya.delivery.DeliveryCheck
 import dev.eryalabs.nenya.delivery.DeliveryException
 import dev.eryalabs.nenya.payment.Payee
 import dev.eryalabs.nenya.payment.PaymentCheck
+import dev.eryalabs.nenya.payment.PaymentHash
 import dev.eryalabs.nenya.payment.applicableChecks
 import dev.eryalabs.nenya.seam.NenyaClock
 import dev.eryalabs.nenya.seam.OrderId
 import dev.eryalabs.nenya.seam.SeamAnswer
+import dev.eryalabs.nenya.settlement.Settlement
 
 /**
  * Why a `(state, event)` pair was refused.
@@ -191,7 +193,12 @@ public enum class TransitionRejection {
      */
     PAYMENT_REQUEST_NOT_REQUIRED,
 
-    /** §11.2 — not every required receipt has verified yet. The order stays `awaiting_payment`. */
+    /**
+     * §11.2 — the provider's receipt is not in the set. The order stays `awaiting_payment`.
+     *
+     * A fee receipt that is not there is never the reason (revision `1.18`): it does not hold the
+     * order back, and [Order.feeOpen] says it is still outstanding.
+     */
     RECEIPTS_INCOMPLETE,
 
     /** A verified receipt for a payee that is not required (§8.1, §8.3, §8.6, §9.2). */
@@ -212,6 +219,16 @@ public enum class TransitionRejection {
      * useless for a misrouted one.
      */
     RECEIPT_FOR_ANOTHER_ORDER,
+
+    /**
+     * §9.2 (revision `1.18`): a verified receipt whose seal is not this order's buyer's.
+     *
+     * The payee makes the preimage of its own invoice, so a receipt it wrote itself passes every
+     * numbered check. Compared with [Order.buyer], so it is raised only on an order opened from a
+     * decoded `type=1`; on one opened from typed values no buyer is recorded and the caller names it
+     * to `Settlement.verify` instead.
+     */
+    RECEIPT_NOT_FROM_BUYER,
 
     /**
      * A `kind:15` release whose `["order", ...]` tag names a **different** order from this one.
@@ -242,20 +259,16 @@ public enum class TransitionRejection {
      * separate invoices", and an implementation MUST NOT honour a single invoice covering `total_msat`
      * that some party then splits.
      *
-     * Two distinct invoices cannot share a payment hash — a preimage is drawn per invoice — so a
-     * receipt set in which two payees present the same hash is one payment claimed twice. §9.2
-     * check 1 is performed one layer down now, against the stored `type=2` for each payee, and it
-     * does **not** subsume this: check 1 compares each receipt against its own stored invoice and
-     * asks nothing about the other receipt in the set, so two genuinely distinct invoices
-     * presented with one shared payment hash pass check 1 twice. Catching that needs check 3's
-     * provenance — the hash parsed out of each invoice — which nothing here does yet. This check
-     * needs only arithmetic already done here.
+     * Two honest invoices never share a payment hash — a preimage is drawn per invoice — so two
+     * payees presenting the same hash are one payment claimed twice. `AcceptedPaymentRequest.accept`
+     * refuses the second such invoice when it arrives (§8.6, revision `1.18`), so this answers only
+     * for records a store held before that rule or took from somewhere else.
      */
     RECEIPT_PAYMENT_DUPLICATED,
 
     /**
-     * Every required receipt verified, and at least one §9.2 check that applies to one of them was
-     * never performed. The order stays `awaiting_payment`.
+     * The receipts offered verified, and at least one §9.2 check that applies to one of them was
+     * never performed. The order is unchanged.
      *
      * §9.2 says an implementation "MUST perform **all**" of its checks before treating a payment as
      * made; §11.1 and §11.2's row define `paid` as receipts "verified per §9.2"; §17 item 6 says
@@ -422,7 +435,10 @@ public sealed interface OrderOutcome {
      */
     public val order: Order
 
-    /** The event was legal from this state and the order moved (§11.2). */
+    /**
+     * The event was legal from this state and the order moved (§11.2), or
+     * [OrderMachine.recordFeeReceipt] recorded a fee receipt and [order] is in the state it was in.
+     */
     public sealed interface Advanced : OrderOutcome
 
     /** The event was refused. [order] is unchanged; [reason] says why. */
@@ -650,6 +666,33 @@ public sealed interface Order {
     /** Why the order is `disputed`, and `null` in every other state (§14 item 3). */
     public val disputeGround: DisputeGround?
 
+    /** The payment the provider's verified receipt proved, or `null` before `paid` and on a free order. */
+    public val providerPaymentHash: PaymentHash?
+
+    /**
+     * The payment the recorded fee receipt proved, or `null` while none is recorded. Kept beside
+     * [providerPaymentHash] so that one payment is never read as two (§8.6).
+     */
+    public val feePaymentHash: PaymentHash?
+
+    /**
+     * True when a fee receipt of this order has been verified and recorded — in the set that moved it
+     * to `paid`, or by [OrderMachine.recordFeeReceipt] before or after that.
+     */
+    public val feeReceiptVerified: Boolean
+        get() = feePaymentHash != null && feePaymentHash != providerPaymentHash
+
+    /**
+     * True when the terms owe a fee, the order has reached `awaiting_payment`, and no fee receipt has
+     * been recorded (§9.2, revision `1.18`).
+     *
+     * The order reads `paid`, `released` or `settled` without the fee receipt, so this is the field
+     * that says a fee is still open. Information for the page: nothing in [OrderMachine] reads it.
+     * False in `cancelled`, `expired` and `disputed`.
+     */
+    public val feeOpen: Boolean
+        get() = state in FEE_RECEIPT_STATES && terms.split.feePayeeRequired && !feeReceiptVerified
+
     /** The §9.2 checks this library performed on the receipts behind `paid`. Empty before it. */
     public val paymentChecksPerformed: Set<PaymentCheck>
 
@@ -710,13 +753,14 @@ public sealed interface Order {
  *
  * ### What may move an order, and what may not
  *
- * The order this machine keeps is the buyer's (§11): §11.1 and §11.2 state the buyer's order, and
- * its `paid` waits for the fee receipt as well as the provider's. A provider may keep one by the
- * same table, but its release rests on `PaymentWriter.release`, not on this order reading `paid`
+ * The order this machine keeps is the buyer's (§11): §11.1 and §11.2 state the buyer's order. Its
+ * `paid` rests on the provider's receipt alone; the fee receipt is recorded by [recordFeeReceipt],
+ * before or after that, and [Order.feeOpen] says it is outstanding. A provider may keep an order by
+ * the same table, but its release rests on `PaymentWriter.release`, not on this order reading `paid`
  * (§9.2), and a fee recipient holds no order in that role.
  *
- * `awaiting_payment → paid` consumes a `Settlement.Evidenced` for every payee
- * `Payee.requiredPayees` names, and **nothing else**; `released → settled` consumes a
+ * `awaiting_payment → paid` consumes the provider's `Settlement.Evidenced`, with the fee
+ * recipient's if the caller has it, and **nothing else**; `released → settled` consumes a
  * `DeliveryEvidence`, and nothing else. Neither type can be constructed from a wallet's claim, a
  * counterparty's status string or a relay's acceptance, so §9.1 and STOP RULE 12 are enforced by
  * the type system rather than by a check somebody has to remember to write. The seam package's
@@ -817,6 +861,8 @@ public class OrderMachine(
         paidAt = null,
         releasedAt = null,
         disputeGround = null,
+        providerPaymentHash = null,
+        feePaymentHash = null,
         paymentChecksPerformed = emptySet(),
         paymentChecksNotPerformedHere = emptySet(),
         deliveryChecksPerformed = emptySet(),
@@ -856,6 +902,8 @@ public class OrderMachine(
         paidAt = null,
         releasedAt = null,
         disputeGround = null,
+        providerPaymentHash = null,
+        feePaymentHash = null,
         paymentChecksPerformed = emptySet(),
         paymentChecksNotPerformedHere = emptySet(),
         deliveryChecksPerformed = emptySet(),
@@ -1029,7 +1077,7 @@ public class OrderMachine(
         else -> wrongState(
             order,
             "awaiting_payment",
-            "every required receipt verified per §9.2, a cancellation, the clock passing " +
+            "the provider's receipt verified per §9.2, a cancellation, the clock passing " +
                 "`expiration`, or a locally raised dispute",
         )
     }
@@ -1403,7 +1451,85 @@ public class OrderMachine(
     }
 
     /**
-     * §11.2's `awaiting_payment → paid`: **all** required receipts verified per §9.2.
+     * Record [order]'s fee receipt, in whatever state from `awaiting_payment` on it arrives (§8.5,
+     * §9.2, revision `1.18`).
+     *
+     * Not a transition: the order answered is in the state it was in, with [Order.feeReceiptVerified]
+     * true. `awaiting_payment → paid` waits for the provider's receipt alone, so a fee recipient whose
+     * bill cannot be paid cannot hold a paid order back, and the fee receipt is recorded here before
+     * or after it. Recording the same receipt again changes nothing.
+     *
+     * @param receipt the fee receipt as `Settlement.verifyFeeReceipt` answered it. One from plain
+     *   `Settlement.verify` is refused [TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED], missing
+     *   §9.2 check 6.
+     * @return [OrderOutcome.Advanced] with the receipt recorded, or a refusal and the unchanged order:
+     *   [TransitionRejection.WRONG_STATE_FOR_EVENT] outside `awaiting_payment`, `paid`, `released` and
+     *   `settled`; [TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER] and
+     *   [TransitionRejection.RECEIPT_NOT_FROM_BUYER] as for `paid`;
+     *   [TransitionRejection.RECEIPT_NOT_REQUIRED] for a provider receipt and for an order that owes no
+     *   fee; [TransitionRejection.RECEIPT_PAYMENT_DUPLICATED] for the payment already recorded as the
+     *   provider's.
+     */
+    public fun recordFeeReceipt(order: Order, receipt: Settlement.Evidenced): OrderOutcome {
+        if (order.state !in FEE_RECEIPT_STATES) {
+            return wrongState(
+                order,
+                order.state.token ?: "unknown",
+                "no fee receipt is accepted there (§8.5). One is accepted in `awaiting_payment`, " +
+                    "`paid`, `released` and `settled`",
+            )
+        }
+        notThisBuyersReceipt(order, setOf(receipt))?.let { return it }
+        if (receipt.payee != Payee.FEE || Payee.FEE !in Payee.requiredPayees(order.terms.split)) {
+            return refuse(
+                order,
+                TransitionRejection.RECEIPT_NOT_REQUIRED,
+                "a fee receipt is recorded here, on an order that owes a fee (§8.1, §8.3); this one is " +
+                    "the provider's, or this order owes none",
+            )
+        }
+        if (receipt.payment.paymentHash == order.providerPaymentHash) return onePaymentTwice(order)
+        val unperformed = applicableChecks(receipt.payee) - receipt.checksPerformed
+        if (unperformed.isNotEmpty()) return refuseChecks(order, unperformed)
+        return advance(order.with(feePaymentHash = receipt.payment.paymentHash))
+    }
+
+    /** A receipt of another order or another sender, refused before anything else is asked (§9.2). */
+    private fun notThisBuyersReceipt(order: Order, receipts: Set<Settlement.Evidenced>): OrderOutcome? = when {
+        receipts.any { it.order != order.id } -> refuse(
+            order,
+            TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER,
+            "a receipt naming another order was offered as evidence for this one. §7.4 makes " +
+                "the order id the handle every message in a thread carries and §9.2 check 1 " +
+                "keys the stored payment request by (order, payee); the payment may well have " +
+                "happened, and it is not this order's",
+        )
+
+        order.buyer != null && receipts.any { it.sender != order.buyer } -> refuse(
+            order,
+            TransitionRejection.RECEIPT_NOT_FROM_BUYER,
+            "§9.2: a receipt counts only when its seal is the order's buyer's, and this one was sealed " +
+                "by another key. A payee can write a receipt for its own invoice without being paid",
+        )
+
+        else -> null
+    }
+
+    private fun onePaymentTwice(order: Order): OrderOutcome = refuse(
+        order,
+        TransitionRejection.RECEIPT_PAYMENT_DUPLICATED,
+        "§8.6: the buyer pays the provider and the fee recipient with two **separate** " +
+            "payments to two separate invoices, and two invoices cannot share a payment " +
+            "hash. One payment is being offered as evidence of two",
+    )
+
+    /**
+     * §11.2's `awaiting_payment → paid`: the provider's receipt verified per §9.2.
+     *
+     * The fee recipient's may be in the set and is then recorded with it, but its absence refuses
+     * nothing (revision `1.18`): a client offers the provider's alone as soon as it verifies and
+     * records the fee's through [recordFeeReceipt]. A free order owes neither and advances on an
+     * empty set.
      *
      * The only input is a set of `Settlement.Evidenced`, which exists only where this library
      * hashed a preimage itself **and** matched the invoice against the `type=2` it stored for the
@@ -1419,7 +1545,7 @@ public class OrderMachine(
      * ### The last question asked is whether §9.2 was actually performed (decision B)
      *
      * §9.2 requires **all** of its checks before a payment may be treated as made, so a receipt set
-     * that is complete, correctly routed and undisputed is still not `paid` while some check that
+     * that holds the provider's, correctly routed and undisputed, is still not `paid` while some check that
      * applies to it was performed by nobody. That is refused here, and the order does not move. All
      * six checks are performed on the `Settlement` path (§17 item 6), so a priced order reaches
      * `paid` on receipts put through the doors that perform them; a free order — price `0`, no
@@ -1428,8 +1554,7 @@ public class OrderMachine(
      * Two details of the placement are load-bearing.
      *
      * - It runs **last**. Ahead of the missing-receipt rule it would answer "some check was not
-     *   performed" to a caller who had simply not sent the fee receipt yet — true, useless, and it
-     *   would hide §8.5's deadlock probe, which needs `RECEIPTS_INCOMPLETE` to stay reachable.
+     *   performed" to a caller who had simply not offered the provider's receipt — true and useless.
      * - It asks what **applies** to each payee and subtracts what that receipt says it *performed*.
      *   It never reads `checksNotPerformedHere`. The two are the same set today and are different
      *   questions: a settlement path that came to subtract a check it had not done would make its
@@ -1439,16 +1564,7 @@ public class OrderMachine(
      */
     private fun receipts(order: Order, event: OrderEvent.ReceiptsVerified): OrderOutcome {
         val required = Payee.requiredPayees(order.terms.split)
-        if (event.receipts.any { it.order != order.id }) {
-            return refuse(
-                order,
-                TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER,
-                "a receipt naming another order was offered as evidence for this one. §7.4 makes " +
-                    "the order id the handle every message in a thread carries and §9.2 check 1 " +
-                    "keys the stored payment request by (order, payee); the payment may well have " +
-                    "happened, and it is not this order's",
-            )
-        }
+        notThisBuyersReceipt(order, event.receipts)?.let { return it }
         val covered = event.receipts.mapTo(LinkedHashSet()) { it.payee }
         if (covered.size != event.receipts.size) {
             return refuse(
@@ -1459,13 +1575,7 @@ public class OrderMachine(
             )
         }
         if (event.receipts.mapTo(HashSet()) { it.payment.paymentHash }.size != event.receipts.size) {
-            return refuse(
-                order,
-                TransitionRejection.RECEIPT_PAYMENT_DUPLICATED,
-                "§8.6: the buyer pays the provider and the fee recipient with two **separate** " +
-                    "payments to two separate invoices, and two invoices cannot share a payment " +
-                    "hash. One payment is being offered as evidence of two",
-            )
+            return onePaymentTwice(order)
         }
         val surplus = covered - required
         if (surplus.isNotEmpty()) {
@@ -1476,13 +1586,12 @@ public class OrderMachine(
                     "§9.2). The payment may well have happened; it is not this order's",
             )
         }
-        val missing = required - covered
-        if (missing.isNotEmpty()) {
+        if (Payee.PROVIDER in required - covered) {
             return refuse(
                 order,
                 TransitionRejection.RECEIPTS_INCOMPLETE,
-                "§11.2 enters `paid` only when **all** required receipts have verified per §9.2; " +
-                    "at least one has not",
+                "§11.2 enters `paid` when the provider's receipt has verified per §9.2, and it is not " +
+                    "among these",
             )
         }
         // Decision B, and the last thing asked before the order moves: §9.2's checks must all have
@@ -1501,6 +1610,8 @@ public class OrderMachine(
                 // A broken or silent clock records nothing here rather than a time: the refusal is
                 // raised when a deadline is next evaluated, which reads the clock afresh.
                 paidAt = (reading() as? ClockReading.At)?.unixSeconds,
+                providerPaymentHash = event.receipts.paymentHashOf(Payee.PROVIDER),
+                feePaymentHash = event.receipts.paymentHashOf(Payee.FEE) ?: order.feePaymentHash,
                 // The settlement result's own sets, never its `payment`'s: check 1 and check 6 are
                 // performed on the settlement path and a `VerifiedPayment` knows nothing of
                 // either, so reading through to it would under-report an order that passed both.
@@ -1691,6 +1802,17 @@ public class OrderMachine(
 }
 
 /**
+ * §8.5 and §9.2 check 6: the states in which a fee receipt is accepted — the order has reached
+ * `awaiting_payment` and has not been cancelled, expired or disputed. Named one by one (§11.4).
+ */
+internal val FEE_RECEIPT_STATES: Set<OrderState> = setOf(
+    OrderState.AWAITING_PAYMENT,
+    OrderState.PAID,
+    OrderState.RELEASED,
+    OrderState.SETTLED,
+)
+
+/**
  * [atSeconds] plus [durationSeconds], or `null` if the sum does not fit in a `Long`.
  *
  * The check is written as a comparison before the addition, so no wrapped value is ever
@@ -1732,6 +1854,8 @@ private fun Order.with(
     paidAt: Long? = this.paidAt,
     releasedAt: Long? = this.releasedAt,
     disputeGround: DisputeGround? = this.disputeGround,
+    providerPaymentHash: PaymentHash? = this.providerPaymentHash,
+    feePaymentHash: PaymentHash? = this.feePaymentHash,
     paymentChecksPerformed: Set<PaymentCheck> = this.paymentChecksPerformed,
     paymentChecksNotPerformedHere: Set<PaymentCheck> = this.paymentChecksNotPerformedHere,
     deliveryChecksPerformed: Set<DeliveryCheck> = this.deliveryChecksPerformed,
@@ -1752,6 +1876,8 @@ private fun Order.with(
     paidAt = paidAt,
     releasedAt = releasedAt,
     disputeGround = disputeGround,
+    providerPaymentHash = providerPaymentHash,
+    feePaymentHash = feePaymentHash,
     paymentChecksPerformed = paymentChecksPerformed,
     paymentChecksNotPerformedHere = paymentChecksNotPerformedHere,
     deliveryChecksPerformed = deliveryChecksPerformed,
@@ -1770,6 +1896,8 @@ private class OpenOrder(
     override val paidAt: Long?,
     override val releasedAt: Long?,
     override val disputeGround: DisputeGround?,
+    override val providerPaymentHash: PaymentHash?,
+    override val feePaymentHash: PaymentHash?,
     override val paymentChecksPerformed: Set<PaymentCheck>,
     override val paymentChecksNotPerformedHere: Set<PaymentCheck>,
     override val deliveryChecksPerformed: Set<DeliveryCheck>,
@@ -1787,7 +1915,8 @@ private class OpenOrder(
      * later `id.toHex()` in a debugging line undoes without anybody noticing. [Order.provider] is
      * absent for the same reason under §12 item 2: it is a plain 64-character hex `String` with no
      * `toString` of its own to redact, so this is the only place that can keep it out of a log.
-     * [Order.buyer] and [Order.feeRecipient] are absent for the same reason.
+     * [Order.buyer] and [Order.feeRecipient] are absent for the same reason, and the two payment
+     * hashes because each links this order to a Lightning payment.
      */
     override fun toString(): String =
         "Order(state=${state.token ?: "unknown"}, disputeGround=$disputeGround, " +
@@ -1829,6 +1958,9 @@ private class ChecksMissing(
     /** The check names are §9.2's rules, not identifiers, so §12 item 11 permits them. */
     override fun toString(): String = "Refused($reason: missing=$missing: $detail)"
 }
+
+private fun Set<Settlement.Evidenced>.paymentHashOf(payee: Payee): PaymentHash? =
+    firstOrNull { it.payee == payee }?.payment?.paymentHash
 
 private fun advance(order: Order): OrderOutcome.Advanced = Moved(order)
 

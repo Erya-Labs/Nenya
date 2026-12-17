@@ -984,6 +984,21 @@ class HostileInputSweepTest : PortableHostileInputSweepTest() {
                     { dev.eryalabs.nenya.channel.FeeRecipientCopy.of(orders.getValue(OrderState.COMMITTED), chain.proposal, v); Unit }
                 }
             },
+            // Revision 1.18: the buyer's key a page names beside an honest receipt. Every hostile value refuses.
+            MoneyTarget("Settlement\$Companion.verify") { m ->
+                val messages = OrderFixtures.messages(OrderFixtures.ORDER_INDEX, stream = 0)
+                m.values.map { v ->
+                    {
+                        dev.eryalabs.nenya.settlement.Settlement.verify(
+                            messages.receipt(Payee.PROVIDER),
+                            messages.store,
+                            OrderFixtures.TERMS.split,
+                            v,
+                        )
+                        Unit
+                    }
+                }
+            },
         ) +
             // §19's review package: the preimage check, and the keys, salts, statements and reviews a
             // counterparty or a relay hands a client, swept through `ReviewSweepCalls`, whose own file

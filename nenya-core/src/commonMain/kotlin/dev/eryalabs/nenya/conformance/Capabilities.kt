@@ -368,7 +368,7 @@ public object Capabilities {
         ConformanceItem(
             number = 4,
             status = ConformanceStatus.PARTIAL,
-            specSections = setOf("7.2", "7.3"),
+            specSections = setOf("7.1", "7.2", "7.3"),
             evidenceClasses = setOf(
                 "dev.eryalabs.nenya.channel.AttributedRumor",
                 "dev.eryalabs.nenya.channel.Attribution",
@@ -415,7 +415,10 @@ public object Capabilities {
                 "orchestrates rumor → seal → wrap twice, once to the recipient and once to the " +
                 "sender's own key, all or nothing; GiftWrap.open orchestrates wrap → seal → rumor " +
                 "in the step order §7.1 fixes, refusing with a named reason and reporting nothing " +
-                "below a failed step. " +
+                "below a failed step. A wrap carrying an `expiration` tag is refused there before " +
+                "any decryption, and GiftWrap.seal writes none. Keeping an accepted message after " +
+                "its wrap is deleted or missing is the client's: this library stores no message and " +
+                "takes none back. " +
                 "Not done, and all three constants stay: sealing, wrapping and opening are " +
                 "*orchestrated* here and none of their cryptography is performed here — every " +
                 "encryption and decryption is the injected signer's and every signature verdict " +
@@ -447,7 +450,8 @@ public object Capabilities {
                 "computed amount is 0 requires no invoice (§8.3), " +
                 "which is the clause that deadlocks an order when it is missed; §8.6's two " +
                 "invoices are two payees and there is no combined-invoice shape to refuse " +
-                "because there is none to build. §8.4 is done too, and that is what changed " +
+                "because there is none to build, and an invoice with the payment hash of the one " +
+                "already accepted for the other payee is refused when it arrives. §8.4 is done too, and that is what changed " +
                 "here: the `(bps, recipient)` pair is compared over the **raw tag elements**, " +
                 "which is what byte-identical means, across all four points §8.4 marks REQUIRED " +
                 "and the three it marks OPTIONAL — with the MUST NOT on those three honoured, so " +
@@ -480,9 +484,16 @@ public object Capabilities {
                 "which is why this item moved off PARTIAL. This is the buyer's `paid`. A " +
                 "provider's release rests on the evidence `PaymentWriter.release` takes, and an " +
                 "`Order` a provider opens on a fee-bearing order does not pass `committed` without " +
-                "the fee request. `awaiting_payment → paid` takes a " +
-                "Settlement.Evidenced per required payee — a bare VerifiedPayment is not " +
-                "expressible there — and Settlement.verify performs check 1 (the receipt's " +
+                "the fee request. `awaiting_payment → paid` takes the provider's " +
+                "Settlement.Evidenced — a bare VerifiedPayment is not " +
+                "expressible there — and does not wait for the fee recipient's, which " +
+                "OrderMachine.recordFeeReceipt records before or after it and `Order.feeOpen` " +
+                "reports as outstanding. §9.2's rule that a receipt counts only from the order's " +
+                "buyer is applied wherever that key is known: OrderMachine compares the receipt's " +
+                "seal with the buyer of the decoded proposal, PaymentWriter.release with the party " +
+                "the release is addressed to, and Settlement.verify with the buyer its caller " +
+                "names. An order opened from typed values records no buyer, so there the caller " +
+                "MUST name it. Further, Settlement.verify performs check 1 (the receipt's " +
                 "BOLT-11 string compared byte-identically against the stored one, with a receipt " +
                 "nothing was stored for rejected outright), check 2 (lowercase hex decoding to " +
                 "exactly 32 bytes), check 3 in full, check 4 (the amount against `price_msat` for " +

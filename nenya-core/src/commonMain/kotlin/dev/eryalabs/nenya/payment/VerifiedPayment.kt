@@ -30,10 +30,10 @@ public enum class Payee(
     public companion object {
 
         /**
-         * The payees a receipt is actually **required** from before the buyer's order may become
-         * `paid`, per §9.2's "which payees are required" clause: a payee is required when the
-         * terms name it **and** its expected amount is non-zero. That is the buyer's rule; a
-         * provider's release needs only its own receipt (§9.2).
+         * The payees a payment is **required** to, per §9.2's "which payees are required" clause: a
+         * payee is required when the terms name it **and** its expected amount is non-zero. The
+         * buyer's order waits at `committed` for a payment request from each. It becomes `paid` on
+         * the provider's receipt alone, as a provider's release does (§9.2).
          *
          * Both halves bite, in different places.
          *
@@ -179,10 +179,10 @@ public enum class PaymentCheck {
     FEE_SEALING_KEY,
 
     /**
-     * §9.2 check 6, third obligation — the order is already `awaiting_payment` (§8.5).
+     * §9.2 check 6, third obligation — the order has reached `awaiting_payment` (§8.5).
      *
      * Performed on the same path, read from the order the state machine produced and never from a
-     * status token a counterparty sent. It governs the fee **receipt** and deliberately not the
+     * status token a counterparty sent. `paid`, `released` and `settled` pass it too. It governs the fee **receipt** and deliberately not the
      * fee payment **request**, which §8.5 accepts as part of `committed → awaiting_payment`.
      */
     FEE_STATE_PRECONDITION,

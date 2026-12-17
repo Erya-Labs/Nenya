@@ -195,9 +195,9 @@ public enum class OrderState(
     AWAITING_PAYMENT(token = "awaiting_payment", isTerminal = false),
 
     /**
-     * Every **required** receipt has been **verified** per §9.2, with "required" as in
-     * [AWAITING_PAYMENT]. This is the buyer's `paid` (§9.2, §11): it waits for the fee receipt,
-     * and a provider's release does not.
+     * The provider's receipt has been **verified** per §9.2, or the price is `0` and there is none.
+     * This is the buyer's `paid` (§9.2, §11). It does not wait for the fee receipt:
+     * [Order.feeOpen] says whether one is outstanding.
      *
      * Verified means this library hashed a preimage itself (§9.1, STOP RULE 12) — never a
      * wallet's `Boolean` and never a counterparty's status update.

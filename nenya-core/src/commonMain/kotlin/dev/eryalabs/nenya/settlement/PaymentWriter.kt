@@ -503,7 +503,9 @@ public object PaymentWriter {
      * 3. it names another order than [commitment] does
      *    ([SettlementRejection.RELEASE_FOR_ANOTHER_ORDER]);
      * 4. [commitment] was not sealed by [envelope]'s author
-     *    ([SettlementRejection.RELEASE_OF_ANOTHER_COMMITMENT]).
+     *    ([SettlementRejection.RELEASE_OF_ANOTHER_COMMITMENT]);
+     * 5. the receipt behind [payment] was not sealed by a party [envelope] is addressed to, which
+     *    for a release is the buyer ([SettlementRejection.RECEIPT_NOT_FROM_BUYER], §9.2).
      *
      * Then `RumorWriter.release` writes it, with the `order` and the four values — `x`, `ox`, `m`
      * as `file-type`, `size` — read off [commitment] and never typed. Its refusals come back on
@@ -566,6 +568,14 @@ public object PaymentWriter {
                 null,
                 "§10.1's commitment is the provider's own, and this one was sealed by a different key " +
                     "from the envelope's author, so its four values are not this author's to release",
+            )
+        }
+        if (envelope.counterparties.none { it.pubkey == payment.sender }) {
+            return refused(
+                SettlementRejection.RECEIPT_NOT_FROM_BUYER,
+                null,
+                "§9.2: a receipt counts only when its seal is the order's buyer's, and the receipt " +
+                    "behind this evidence was sealed by a key this release is not addressed to",
             )
         }
         val committed = commitment.commitment

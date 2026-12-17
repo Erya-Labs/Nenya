@@ -702,6 +702,8 @@ internal object JsFlowFixtures {
                 listOf(it.x.toHex(), it.ox.toHex(), it.mimeType, it.sizeBytes.toString())
             },
         ),
+        JsBoundaryFixtures.Field("feeReceiptVerified", crossed.feeReceiptVerified, expected.feeReceiptVerified),
+        JsBoundaryFixtures.Field("feeOpen", crossed.feeOpen, expected.feeOpen),
         JsBoundaryFixtures.Field("paidAtSeconds", crossed.paidAtSeconds, expected.paidAt?.toString()),
         JsBoundaryFixtures.Field(
             "releasedAtSeconds",

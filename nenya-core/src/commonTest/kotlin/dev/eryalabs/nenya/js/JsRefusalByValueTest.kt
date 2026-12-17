@@ -94,7 +94,7 @@ class JsRefusalByValueTest {
         /**
          * Every entry point the sweep in `the hostile sweep reaches every entry point …` must record.
          *
-         * Sixty-six of `JsSurfaceTest.ENTRY_POINTS`' sixty-seven: `capabilities` takes nothing, so it
+         * Sixty-seven of `JsSurfaceTest.ENTRY_POINTS`' sixty-eight: `capabilities` takes nothing, so it
          * has no hostile value to be handed and is that file's one named exemption.
          */
         val SWEPT_ENTRY_POINTS: Set<String> = setOf(
@@ -117,6 +117,7 @@ class JsRefusalByValueTest {
             "verifyFeeReceipt",
             "openOrder",
             "stepOrder",
+            "recordFeeReceipt",
             "acceptPaymentRequest",
             "decodeProposal",
             "decodeCommitment",
@@ -1031,14 +1032,15 @@ class JsRefusalByValueTest {
         val legalTerms = JsBoundaryFixtures.crossed(OrderFixtures.TERMS)
         val providerReceipt = JsRumor(messages.receiptRumor(Payee.PROVIDER))
         val store = JsFlowFixtures.crossed(messages.store)
-        fun verify(what: String, receipt: JsRumor = providerReceipt, seam: JsPaymentRequestStore = store, terms: JsOrderTerms = legalTerms) =
-            record(what, call(::verifySettlement) { verifySettlement(receipt, seam, terms) })
+        fun verify(what: String, receipt: JsRumor = providerReceipt, seam: JsPaymentRequestStore = store, terms: JsOrderTerms = legalTerms, buyer: String? = null) =
+            record(what, call(::verifySettlement) { verifySettlement(receipt, seam, terms, buyer) })
 
         for (bad in HOSTILE_DECIMALS) {
             verify("settlement terms priceMsat=`$bad`", terms = JsOrderTerms(priceMsat = bad))
             verify("settlement terms expirationSeconds=`$bad`", terms = JsOrderTerms(legalTerms.priceMsat, legalTerms.feeBasisPoints, bad, legalTerms.deliverBySeconds))
             verify("settlement terms deliverBySeconds=`$bad`", terms = JsOrderTerms(legalTerms.priceMsat, legalTerms.feeBasisPoints, legalTerms.expirationSeconds, bad))
         }
+        for (bad in HOSTILE_HEX + HOSTILE_TEXTS) verify("settlement buyerPubkey=`$bad`", buyer = bad)
         verify("an empty store", seam = JsPaymentRequestStore())
         verify("a chat offered as a receipt", receipt = JsRumor(ChannelFixtures.attribute(NenyaKind.CHAT, emptyList())))
 
@@ -1142,7 +1144,24 @@ class JsRefusalByValueTest {
             "release-after-payment on a stranger's commitment",
             commitment = JsRumor(ReleaseFixtures.commitmentRumor(SettlementFixtures.stranger(OrderFixtures.ORDER_INDEX))),
         )
+        release(
+            "release-after-payment on a receipt the provider sealed",
+            settlement = JsSettlement(OrderFixtures.receiptSealedBy(SettlementFixtures.provider(OrderFixtures.ORDER_INDEX))),
+        )
         release("release-after-payment on a receipt offered as a commitment", commitment = providerReceipt)
+
+        // The fee receipt recorded on its order: every settlement it must refuse.
+        fun recorded(what: String, settlement: JsSettlement) {
+            val answer = call(::recordFeeReceipt) { recordFeeReceipt(awaiting, settlement) }
+            record(what, answer.ok, answer.kind, answer.reason, answer.reasonVocabulary, answer.detail)
+        }
+        recorded("recordFeeReceipt of an unverified payment", JsSettlement(ReleaseFixtures.bitcoinSettlement()))
+        recorded("recordFeeReceipt of the provider's payment", providerSettlement)
+        recorded("recordFeeReceipt of a fee receipt that skipped check 6", JsSettlement(OrderFixtures.receiptThroughVerify(Payee.FEE)))
+        recorded(
+            "recordFeeReceipt of another order's fee",
+            JsSettlement(OrderFixtures.receipt(Payee.FEE, index = OrderFixtures.OTHER_ORDER_INDEX)),
+        )
         release(
             "release-after-payment on a chat offered as a commitment",
             commitment = JsRumor(ChannelFixtures.attribute(NenyaKind.CHAT, emptyList())),
@@ -1894,9 +1913,10 @@ class JsRefusalByValueTest {
         // `buildProposalForBid` added `WRONG_PARTIES`; 63, measured, once T62's added `DELIVERY_PASSED`;
         // 67, measured, once T65's `buildReleaseAfterPayment` added its four `RELEASE_…` refusals; 73,
         // measured, once T89's `NOT_ADDRESSED_TO_BUYER` joined the refusals T76–T87 added unpinned; 74,
-        // measured, once T93's `FEE_RECIPIENT_IS_BUYER` joined.
+        // measured, once T93's `FEE_RECIPIENT_IS_BUYER` joined; 94, measured, once revision `1.18`'s
+        // `RECEIPT_NOT_FROM_BUYER` joined the refusals added since, unpinned.
         assertTrue(
-            reasons.size >= 74,
+            reasons.size >= 94,
             "only ${reasons.size} distinct refusal(s) were reached — $reasons — which is not the " +
                 "breadth these cases are written for",
         )

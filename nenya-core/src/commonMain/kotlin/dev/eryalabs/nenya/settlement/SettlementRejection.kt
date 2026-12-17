@@ -182,8 +182,8 @@ public enum class SettlementRejection {
     REQUEST_ALREADY_STORED,
 
     /**
-     * §8.6 (revision `1.5`): a `type=2` whose BOLT-11 string is byte-identical to one already
-     * accepted for a **different** payee on the same order. Both records are left untouched.
+     * §8.6 (revisions `1.5` and `1.18`): a `type=2` whose invoice has the **payment hash** of one
+     * already accepted for a **different** payee on the same order. Both records are left untouched.
      *
      * §8.6's non-custodial rule, enforced at the moment of storage rather than at settlement: one
      * invoice presented as both payees' bills is a combined invoice with extra steps, and whoever
@@ -194,8 +194,8 @@ public enum class SettlementRejection {
      * Decision I as amended, from the test program's own run: the app issued one combined bill and
      * had both the provider and itself send it, and the library stored it twice without comment —
      * catching the trick only when the two payment proofs arrived, which is after the buyer has
-     * paid. The comparison is over the verbatim string, the same byte-identity §9.2 check 1 uses,
-     * because that is what the store holds and what a receipt is checked against.
+     * paid. Revision `1.18` compares the payment hash rather than the string: two different invoices
+     * can commit to one payment, and a buyer that paid the first could then never pay the second.
      */
     INVOICE_STORED_FOR_OTHER_PAYEE,
 
@@ -530,8 +530,19 @@ public enum class SettlementRejection {
     FEE_SEAL_NOT_RECIPIENT,
 
     /**
-     * §9.2 check 6: a `payee=fee` **receipt** presented while the order's state is not
-     * `awaiting_payment`.
+     * §9.2: a `kind:17` receipt whose seal is not the order's buyer's (revision `1.18`).
+     *
+     * The payee makes its own preimage, so it can write a receipt for its own invoice that passes
+     * every numbered check. What it cannot do is seal one as the buyer. Raised by
+     * [Settlement.verify] when the caller names the buyer, by [Settlement.verifyFeeReceipt] against
+     * [dev.eryalabs.nenya.order.Order.buyer], and by [PaymentWriter.release] when the receipt was
+     * not sealed by the party the release is addressed to.
+     */
+    RECEIPT_NOT_FROM_BUYER,
+
+    /**
+     * §9.2 check 6: a `payee=fee` **receipt** presented while the order is in a state other than
+     * `awaiting_payment`, `paid`, `released` and `settled`.
      *
      * The distinction §8.5 calls load-bearing, and the half that bites is the receipt: the fee
      * **payment request** is accepted as part of `committed → awaiting_payment` and is not refused
@@ -541,15 +552,10 @@ public enum class SettlementRejection {
      * illegal." §11.3
      * invariant 2 is the direct test of the pairing.
      *
-     * **The condition is equality, not "before", and the constant is named for the equality.**
-     * §8.5 says no fee receipt may be accepted "before the buyer's order reaches
-     * `awaiting_payment`";
-     * §9.2 check 6 says "the state MUST already be `awaiting_payment`". The two differ only past
-     * that state, and this implements check 6's equality — so a fee receipt arriving once the
-     * order is already `paid` is refused too. That is a duplicate or a replay rather than an early
-     * settlement, it evidences nothing the order does not already carry, and refusing it is the
-     * fail-closed direction; naming the constant "before" would have made the refusal state the
-     * opposite of what happened.
+     * Until revision `1.18` the state had to be `awaiting_payment` itself, and the constant is named
+     * for that. The order no longer waits for the fee receipt (§9.2), so one that arrives once the
+     * order is `paid` or later is verified like any other. `cancelled`, `expired` and `disputed` are
+     * still refused.
      */
     FEE_RECEIPT_STATE_NOT_AWAITING_PAYMENT,
 

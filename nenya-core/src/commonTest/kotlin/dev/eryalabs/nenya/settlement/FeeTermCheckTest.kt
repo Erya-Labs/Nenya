@@ -1224,29 +1224,18 @@ class FeeTermCheckTest {
     }
 
     /**
-     * **The coverage T20 had to suspend, restored.**
-     *
-     * §9.2 check 6 says "the state MUST already be `awaiting_payment`", which is an equality and
-     * not §8.5's "before". Past that state a fee receipt is a duplicate or a replay, it evidences
-     * nothing the order does not already carry, and refusing it is the fail-closed direction. The
-     * constant is named for the equality rather than for "before", so the refusal does not state
-     * the opposite of what happened.
-     *
-     * T20 could not test it: decision B held every fee-bearing order at `awaiting_payment`, and the
-     * only orders reaching `paid`, `released` and `settled` were free ones, which owe no fee at all
-     * — so `verifyFeeReceipt` answered `PAYEE_NOT_REQUIRED` first and the state rule was never
-     * consulted. Rewriting it to assert that answer would have read as "the state rule is covered"
-     * while covering something else, so T20 asserted the fact that did hold and said so in its
-     * commit. Now that check 3's operand comes out of the stored invoice a priced order reaches
-     * those three states, and the original assertion is the one that runs.
+     * Check 6's state, over every one of §11.1's states (revision `1.18`): the order must have
+     * reached `awaiting_payment`, so a fee receipt evidences there and in `paid`, `released` and
+     * `settled`, and is refused in the other seven. `paid` does not wait for the fee receipt, so it
+     * may well arrive after it.
      *
      * The order the state is read off is this library's own [Order] (§8.5), not a status token a
      * counterparty sent — which is the whole of check 6's third obligation and the reason the
      * fixture drives a real machine to each state rather than naming one.
      */
-    @JsName("a_fee_receipt_arriving_once_the_order_is_already_past_awaiting_payment_is_refused_too")
+    @JsName("a_fee_receipt_evidences_in_awaiting_payment_paid_released_and_settled_and_in_no_other_state")
     @Test
-    fun `a fee receipt arriving once the order is already past awaiting_payment is refused too`() {
+    fun `a fee receipt evidences in awaiting_payment, paid, released and settled and in no other state`() {
         val messages = FeeOrderMessages()
         val terms = messages.terms()
         assertTrue(
@@ -1254,25 +1243,23 @@ class FeeTermCheckTest {
             "this test is about a fee-bearing order, or `PAYEE_NOT_REQUIRED` answers first and " +
                 "check 6's state precondition is never reached",
         )
+        val accepting =
+            setOf(OrderState.AWAITING_PAYMENT, OrderState.PAID, OrderState.RELEASED, OrderState.SETTLED)
 
-        for (state in listOf(OrderState.PAID, OrderState.RELEASED, OrderState.SETTLED)) {
-            val order = messages.order(state, terms)
-            assertEquals(
-                setOf(Payee.PROVIDER, Payee.FEE),
-                Payee.requiredPayees(order.terms.split),
-                "the order in $state must still owe a fee, or this is the wrong refusal",
+        for (state in OrderState.entries) {
+            fun check() = Settlement.verifyFeeReceipt(
+                messages.feeReceipt,
+                messages.store(),
+                messages.order(state, terms),
+                messages.earlierPoints(),
             )
-
-            val refused = assertFailsWith<SettlementException>("at $state") {
-                Settlement.verifyFeeReceipt(
-                    messages.feeReceipt,
-                    messages.store(),
-                    order,
-                    messages.earlierPoints(),
-                )
+            if (state in accepting) {
+                val evidenced = assertIs<Settlement.Evidenced>(check(), "at $state")
+                assertEquals(emptySet(), evidenced.checksNotPerformedHere, "every check, at $state")
+            } else {
+                val refused = assertFailsWith<SettlementException>("at $state") { check() }
+                assertEquals(SettlementRejection.FEE_RECEIPT_STATE_NOT_AWAITING_PAYMENT, refused.reason)
             }
-
-            assertEquals(SettlementRejection.FEE_RECEIPT_STATE_NOT_AWAITING_PAYMENT, refused.reason)
         }
     }
 

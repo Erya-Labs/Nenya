@@ -158,7 +158,7 @@ class FeeRequestWaitDeadlineTest {
                 index = chain.index,
                 payment = SettlementFixtures.requestPaymentTag(
                     SettlementFixtures.invoice(
-                        OrderFixtures.preimageHex(chain.index, stream),
+                        OrderFixtures.preimageHex(chain.index, stream, payee),
                         SettlementFixtures.amountFor(payee, chain.terms.split),
                         timestamp = timestamp,
                     ),

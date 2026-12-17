@@ -76,8 +76,13 @@ import kotlin.test.fail
  *
  * T98: a fee is not enforced against the buyer, and §11's table is the buyer's order (decision U). The
  * provider releases on its own receipt alone, through [verifySettlement] and [buildReleaseAfterPayment]
- * called directly, since [Trade.paid] pays the fee; the buyer's order still waits for the fee receipt,
- * and refuses that release until it is `paid`. An order the provider opens wants the fee request too.
+ * called directly, since [Trade.paid] pays the fee; the buyer's order refuses that release until it is
+ * `paid`. An order the provider opens wants the fee request too.
+ *
+ * Revision `1.18`: the buyer's order is `paid` on the provider's receipt, and [recordFeeReceipt] records
+ * the fee's afterwards ([Trade.paid]). Three cheats on that: a fee bill nobody can pay, which holds
+ * nothing; a fee bill with the provider's payment hash, refused as it arrives; and a receipt the
+ * provider writes for its own invoice, which counts at no door once the buyer's key is asked about.
  *
  * T99: the fee recipient cannot verify its receipt from its inbox alone (decision U), because it stored
  * no request. Its acceptance and fee-request points are the one exception to T74's door-made sightings:
@@ -526,49 +531,123 @@ class JsTradeWalkthroughTest {
     }
 
     /**
-     * T98: the buyer pays the provider and never the fee. Its own provider receipt, alone in
-     * `receipts_verified`, is refused `RECEIPTS_INCOMPLETE` and the order stays `awaiting_payment`; the
-     * provider's release, built on its own evidence, is refused at the door `RELEASE_ORDER_NOT_PAID`, with
-     * nothing offered. The release still decodes, and the served bytes still verify against the
-     * commitment: neither door reads the order.
+     * The buyer pays the provider, and no route pays the fee bill, so there is no fee receipt. The
+     * provider's receipt alone takes the order to `paid`, the release to `released` and the bytes to
+     * `settled`, with `feeOpen` true at each. A receipt for the fee bill with a preimage that is not
+     * its own is refused and changes none of it.
      */
     @Test
-    @JsName("a_fee_bearing_trade_with_the_fee_unpaid_stays_awaiting_payment_and_refuses_the_release")
-    fun `a fee-bearing trade with the fee unpaid stays awaiting payment and refuses the release`() {
+    @JsName("a_fee_bill_that_cannot_be_paid_holds_nothing_and_the_trade_ends_settled_with_the_fee_open")
+    fun `a fee bill that cannot be paid holds nothing and the trade ends settled with the fee open`() {
         val trade = Trade()
+        assertTrue(trade.awaitingPayment.feeOpen, "the fee is owed and unpaid")
         val receipt = trade.providerReceipt(Trade.PROVIDER_PREIMAGE)
+        val paid = trade.paidWithTheFeeOpen(receipt)
 
-        val buyerCheck = verifySettlement(receipt.toSelf, trade.buyerStore.seam, trade.buyerTerms)
-        val buyerOwn = buyerCheck.settlement ?: fail("the provider payment must verify: ${buyerCheck.reason}")
-        assertTrue(buyerOwn.evidenced, "§9.2's evidence exists for the provider payment")
-        val incomplete = stepOrder(
-            trade.machine,
-            trade.awaitingPayment,
-            JsOrderEvent(type = "receipts_verified", settlements = arrayOf(buyerOwn)),
-        )
-        assertFalse(incomplete.ok, "§11.2: every required payee's receipt, or the order does not move")
-        assertEquals(TransitionRejection.RECEIPTS_INCOMPLETE.name, incomplete.reason)
-        assertEquals("AWAITING_PAYMENT", incomplete.order?.state, "the order is handed back unchanged")
+        val unpayable = trade.feeReceiptCheck(trade.feeReceipt(Trade.OTHER_PREIMAGE), paid)
+        assertEquals(PaymentRejection.PREIMAGE_MISMATCH.name, unpayable.reason, "nothing but a payment gives the preimage")
 
         val release = trade.send(trade.releaseOn(trade.providerOwnSettlement(receipt)), trade.provider, trade.buyer)
-        val door = trade.receivedRelease(trade.awaitingPayment, release.toRecipient)
-        assertNotStepped(door, ChannelRejection.RELEASE_ORDER_NOT_PAID.name, "ChannelRejection")
+        val released = trade.stepped(trade.receivedRelease(paid, release.toRecipient), "the release offered to the PAID order")
+        assertEquals("RELEASED", released.state)
+        assertTrue(released.feeOpen)
+        val settled = trade.step(
+            released,
+            JsOrderEvent(
+                type = "delivery_verified",
+                commitment = released.commitment,
+                servedBytesHex = encodeLowerHex(OrderFixtures.blob.served),
+                plaintextBytesHex = encodeLowerHex(OrderFixtures.blob.plaintext),
+            ),
+        )
+        assertEquals("SETTLED", settled.state)
+        assertTrue(settled.feeOpen, "the fee is still owed, and the order says so")
+        assertFalse(settled.feeReceiptVerified)
 
-        assertTrue(decodeRelease(release.toRecipient).ok, "the release still decodes")
-        val commitment = trade.awaitingPayment.commitment ?: fail("an awaiting order holds its commitment")
-        val served = verifyServedBytes(commitment, encodeLowerHex(OrderFixtures.blob.served))
-        assertTrue(served.ok, "§10.4 step 1 still answers: ${served.reason}")
-        assertEquals(listOf(trade.proposal.toSelf.idHex), trade.inbox(trade.feeRecipient).map { it.idHex }, "no fee receipt was sent")
+        // Paid at last, however late: the receipt is recorded on the settled order.
+        val late = trade.feeReceiptCheck(trade.feeReceipt(), settled).settlement ?: fail("a late fee receipt must verify")
+        val recorded = trade.stepped(recordFeeReceipt(settled, late), "the late fee receipt")
+        assertEquals("SETTLED", recorded.state)
+        assertFalse(recorded.feeOpen)
     }
 
     /**
-     * T98's honest buyer: the provider's early release, built before the fee is paid, is refused
-     * `RELEASE_ORDER_NOT_PAID` while the order awaits payment; once the fee receipt verifies and the
-     * order is `paid`, the same release rumor steps it to `released`.
+     * A fee recipient that learnt the provider's payment hash bills the fee with it: a sound invoice
+     * for exactly the fee, which the buyer could never pay once the provider is paid. It is refused as
+     * it arrives, nothing is stored, and the order still waits; a bill with a hash of its own is then
+     * accepted and the order moves.
      */
     @Test
-    @JsName("an_early_release_is_refused_until_the_fee_receipt_verifies_then_releases_the_paid_order")
-    fun `an early release is refused until the fee receipt verifies then releases the paid order`() {
+    @JsName("a_fee_bill_with_the_provider_s_payment_hash_is_refused_and_a_sound_one_is_then_accepted")
+    fun `a fee bill with the provider's payment hash is refused and a sound one is then accepted`() {
+        val trade = Trade(answers = false)
+        val copy = trade.inbox(trade.feeRecipient).single()
+        val sameHash = trade.feeRequestFrom(copy, trade.invoice(Trade.PROVIDER_PREIMAGE, OrderFixtures.TERMS.split.fee))
+        val refused = trade.accepting(sameHash)
+        assertFalse(refused.ok, "§8.6: one payment cannot settle two payees")
+        assertEquals(SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE.name, refused.reason)
+        assertNull(trade.buyerStore.find(trade.orderIdHex, Payee.FEE.token), "nothing was stored")
+
+        val both = trade.buyerRecords + trade.buyerAccepts(trade.lateFeeRequest())
+        val committed = trade.requestsReceived.order ?: fail("a refused step hands the order back")
+        val awaiting = trade.step(committed, JsOrderEvent(type = "payment_requests_received", requests = both.toTypedArray()))
+        assertEquals("AWAITING_PAYMENT", awaiting.state)
+    }
+
+    /**
+     * The provider made its invoice, so it holds the preimage and writes the buyer's receipt itself,
+     * for a payment that never happened. With the buyer's key named, [verifySettlement] refuses it on
+     * both sides; without it the receipt evidences, and then the order and the release each refuse it.
+     */
+    @Test
+    @JsName("a_receipt_the_provider_writes_for_its_own_invoice_counts_nowhere")
+    fun `a receipt the provider writes for its own invoice counts nowhere`() {
+        val trade = Trade()
+        val forged = trade.send(
+            buildReceipt(
+                trade.providerEnvelope(),
+                trade.orderIdHex,
+                Payee.PROVIDER.token,
+                trade.providerInvoice,
+                Trade.PROVIDER_PREIMAGE,
+            ),
+            trade.provider,
+            trade.buyer,
+        )
+        for ((who, answer) in listOf(
+            "the buyer" to verifySettlement(forged.toRecipient, trade.buyerStore.seam, trade.buyerTerms, trade.buyer.key),
+            "the provider" to verifySettlement(forged.toSelf, trade.providerStore.seam, trade.providerTerms, trade.buyer.key),
+        )) {
+            assertFalse(answer.ok, "$who: §9.2 counts the buyer's receipt and no other")
+            assertEquals(SettlementRejection.RECEIPT_NOT_FROM_BUYER.name, answer.reason, who)
+            assertEquals("SettlementRejection", answer.reasonVocabulary, who)
+            assertNull(answer.settlement, who)
+        }
+
+        val unasked = verifySettlement(forged.toRecipient, trade.buyerStore.seam, trade.buyerTerms).settlement
+            ?: fail("the receipt passes the six checks, or the refusals above were not the sender's")
+        assertTrue(unasked.evidenced)
+        val step = stepOrder(
+            trade.machine,
+            trade.awaitingPayment,
+            JsOrderEvent(type = "receipts_verified", settlements = arrayOf(unasked)),
+        )
+        assertFalse(step.ok, "the order knows its buyer")
+        assertEquals(TransitionRejection.RECEIPT_NOT_FROM_BUYER.name, step.reason)
+        assertEquals("AWAITING_PAYMENT", step.order?.state)
+        val release = trade.releaseOn(unasked)
+        assertFalse(release.ok, "and no release is built on it")
+        assertEquals(SettlementRejection.RECEIPT_NOT_FROM_BUYER.name, release.reason)
+    }
+
+    /**
+     * T98's honest buyer: the provider's early release, built before the buyer's order counts the
+     * payment, is refused `RELEASE_ORDER_NOT_PAID` while the order awaits payment; once the order is
+     * `paid`, the same release rumor steps it to `released`.
+     */
+    @Test
+    @JsName("an_early_release_is_refused_until_the_order_is_paid_and_then_releases_it")
+    fun `an early release is refused until the order is paid and then releases it`() {
         val trade = Trade()
         val receipt = trade.providerReceipt(Trade.PROVIDER_PREIMAGE)
         val early = trade.send(trade.releaseOn(trade.providerOwnSettlement(receipt)), trade.provider, trade.buyer).toRecipient
@@ -791,7 +870,7 @@ class JsTradeWalkthroughTest {
             cancelled,
             arrayOf(waiting.proposalSighting, waiting.acceptanceSighting, waiting.feeRequestSightingOf(late)),
         )
-        assertFalse(receipt.ok, "§9.2 check 6: a fee receipt needs the order at `awaiting_payment`")
+        assertFalse(receipt.ok, "§9.2 check 6: a cancelled order takes no fee receipt")
         assertEquals(SettlementRejection.FEE_RECEIPT_STATE_NOT_AWAITING_PAYMENT.name, receipt.reason)
         assertNull(receipt.settlement, "a refusal carries no settlement")
 
@@ -859,7 +938,7 @@ class JsTradeWalkthroughTest {
     /**
      * T117's control: the same wait with no cancel. A fee request that arrives later is accepted, and
      * `payment_requests_received` with both records takes the order to `awaiting_payment`; the provider
-     * evidence checked at `committed` and the fee receipt then take it to `paid`.
+     * evidence checked at `committed` then takes it to `paid`, the fee receipt recorded first.
      */
     @Test
     @JsName("with_no_cancel_a_late_fee_request_and_the_early_provider_evidence_take_the_order_to_paid")
@@ -886,11 +965,15 @@ class JsTradeWalkthroughTest {
         )
         val fee = feeCheck.settlement ?: fail("the fee receipt must verify: ${feeCheck.reason} — ${feeCheck.detail}")
         assertTrue(fee.evidenced, "§9.2's evidence exists for the fee payment")
+        val recorded = waiting.stepped(recordFeeReceipt(awaiting, fee), "the fee receipt recorded first")
+        assertEquals("AWAITING_PAYMENT", recorded.state, "the fee receipt moves nothing")
         val paid = waiting.step(
-            awaiting,
-            JsOrderEvent(type = "receipts_verified", settlements = arrayOf(early, fee)),
+            recorded,
+            JsOrderEvent(type = "receipts_verified", settlements = arrayOf(early)),
         )
         assertEquals("PAID", paid.state, "§11.2's `awaiting_payment → paid`")
+        assertTrue(paid.feeReceiptVerified)
+        assertFalse(paid.feeOpen)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1101,11 +1184,11 @@ class JsTradeWalkthroughTest {
         val feeRequest: Delivered? = inbox(feeRecipient).singleOrNull()?.takeIf { answers }?.let { feeRequestFrom(it) }
 
         /** The fee recipient's request built from [copy], sealed to the buyer the door names. */
-        private fun feeRequestFrom(copy: JsRumor): Delivered {
+        fun feeRequestFrom(copy: JsRumor, invoice: String = feeInvoice): Delivered {
             val answer = buildFeeRequestFromProposal(
                 JsRumorEnvelope(feeRecipient.key, NOW.toString(), arrayOf(arrayOf(copy.author))),
                 copy,
-                feeInvoice,
+                invoice,
             )
             assertTrue(answer.ok, "the fee recipient's request must build: ${answer.reason} — ${answer.detail}")
             return send(
@@ -1131,17 +1214,20 @@ class JsTradeWalkthroughTest {
 
         /** [request] accepted into the buyer's store against its proposal and the acceptance it received. */
         fun buyerAccepts(request: Delivered): JsAcceptedRequest {
-            val answer = acceptPaymentRequest(
-                request.toRecipient,
-                proposal.toSelf,
-                acceptance.toRecipient,
-                provider.key,
-                buyerStore.seam,
-                environment,
-                arrayOf(proposalSighting, acceptanceSighting),
-            )
+            val answer = accepting(request)
             return answer.request ?: fail("the buyer must accept the request: ${answer.reason} — ${answer.detail}")
         }
+
+        /** The answer [buyerAccepts] reads, whatever it is. */
+        fun accepting(request: Delivered) = acceptPaymentRequest(
+            request.toRecipient,
+            proposal.toSelf,
+            acceptance.toRecipient,
+            provider.key,
+            buyerStore.seam,
+            environment,
+            arrayOf(proposalSighting, acceptanceSighting),
+        )
 
         /** `payment_requests_received` with [buyerRecords], offered to the committed order. */
         val requestsReceived: JsOrderOutcome = run {
@@ -1175,34 +1261,49 @@ class JsTradeWalkthroughTest {
         )
 
         /**
-         * Guide step 8, the rest of it: the fee receipt, both checked by the buyer against its own store,
-         * and the order stepped to `paid`. The provider checks [receipt] against its own store too
-         * (provider step 5), and keeps the settlement for [releaseAfterPayment].
+         * Guide step 8 as far as `paid`: [receipt] checked by the buyer against its own store, and the
+         * order stepped on it alone. The provider checks [receipt] against its own store too (provider
+         * step 5), and keeps the settlement for [releaseAfterPayment].
          */
-        fun paid(receipt: Delivered): JsOrder {
-            val providerPayment = evidenced(verifySettlement(receipt.toSelf, buyerStore.seam, buyerTerms), "provider")
-            val feePayment = evidenced(
-                feeCheck(feeReceipt(), arrayOf(proposalSighting, acceptanceSighting, feeRequestSighting)),
-                "fee",
-            )
-            providerSettlement = evidenced(
-                verifySettlement(receipt.toRecipient, providerStore.seam, providerTerms),
-                "the provider's own",
-            )
+        fun paidWithTheFeeOpen(receipt: Delivered): JsOrder {
+            val providerPayment =
+                evidenced(verifySettlement(receipt.toSelf, buyerStore.seam, buyerTerms, buyer.key), "provider")
+            providerSettlement = providerOwnSettlement(receipt)
             return step(
                 awaitingPayment,
-                JsOrderEvent(type = "receipts_verified", settlements = arrayOf(providerPayment, feePayment)),
-            ).also { assertEquals("PAID", it.state) }
+                JsOrderEvent(type = "receipts_verified", settlements = arrayOf(providerPayment)),
+            ).also {
+                assertEquals("PAID", it.state)
+                assertTrue(it.feeOpen, "`paid` with the fee not yet recorded")
+            }
         }
 
+        /** Guide step 8, all of it: [paidWithTheFeeOpen], then the fee receipt checked and recorded. */
+        fun paid(receipt: Delivered): JsOrder {
+            val paid = paidWithTheFeeOpen(receipt)
+            val feePayment = evidenced(feeReceiptCheck(feeReceipt(), paid), "fee")
+            return stepped(recordFeeReceipt(paid, feePayment), "the fee receipt").also {
+                assertEquals("PAID", it.state)
+                assertFalse(it.feeOpen)
+            }
+        }
+
+        /** [receipt] checked by the buyer as the fee's, on [order], with the guide's three points. */
+        fun feeReceiptCheck(receipt: Delivered, order: JsOrder): JsSettlementResult = verifyFeeReceipt(
+            receipt.toSelf,
+            buyerStore.seam,
+            order,
+            arrayOf(proposalSighting, acceptanceSighting, feeRequestSighting),
+        )
+
         /** Guide step 8's fee receipt, sealed by the buyer to the fee recipient. */
-        fun feeReceipt(): Delivered = send(
+        fun feeReceipt(preimageHex: String = FEE_PREIMAGE): Delivered = send(
             buildReceipt(
                 envelope(buyer, feeRecipient),
                 orderIdHex,
                 Payee.FEE.token,
                 feeInvoice,
-                FEE_PREIMAGE,
+                preimageHex,
                 feeRecipient = feeRecipient.key,
                 terms = buyerTerms,
             ),
@@ -1247,7 +1348,10 @@ class JsTradeWalkthroughTest {
 
         /** T98: the provider's own check of its copy of [receipt] against its own store, which must evidence. */
         fun providerOwnSettlement(receipt: Delivered): JsSettlement =
-            evidenced(verifySettlement(receipt.toRecipient, providerStore.seam, providerTerms), "the provider's own")
+            evidenced(
+                verifySettlement(receipt.toRecipient, providerStore.seam, providerTerms, providerRead.buyer),
+                "the provider's own",
+            )
 
         /** T98: guide step 9's release built directly on [settlement], with no fee receipt asked for. */
         fun releaseOn(settlement: JsSettlement): JsBuildResult = buildReleaseAfterPayment(
@@ -1355,7 +1459,7 @@ class JsTradeWalkthroughTest {
             return settlement
         }
 
-        private fun invoice(preimageHex: String, amount: Msat): String = SettlementFixtures.invoice(
+        fun invoice(preimageHex: String, amount: Msat): String = SettlementFixtures.invoice(
             preimageHex,
             amount,
             timestamp = NOW - SettlementFixtures.INVOICE_AGE_SECONDS,

@@ -325,10 +325,10 @@ class JsSurfaceTest {
         )
 
         /**
-         * The sixty-seven entry points this package exports: T42's thirteen, T43's six, T44's five,
+         * The sixty-eight entry points this package exports: T42's thirteen, T43's six, T44's five,
          * T47's one, T48's two, T49's three, T50's one, T51's one, T52's one, T53's one, T55's two,
          * T59's one, T60's two, T61's one, T65's one, T71's three, T72's one, T75's one, T76's one,
-         * T77's two, T86's one, T87's one and decision W's sixteen.
+         * T77's two, T86's one, T87's one, decision W's sixteen and revision `1.18`'s one.
          *
          * Pinned so the sweep cannot pass over a package whose entry points were renamed or removed,
          * and so the counts in T42's, T43's and T44's text are facts about the compiled library
@@ -426,6 +426,8 @@ class JsSurfaceTest {
             "reviewCreatedAt",
             "decodeReview",
             "scoreReviews",
+            // Revision `1.18` — the fee receipt recorded on the buyer's order, which no longer waits for it.
+            "recordFeeReceipt",
         )
 
         /**
@@ -442,6 +444,9 @@ class JsSurfaceTest {
             val covered = pinned + REFUSAL_BY_VALUE_EXEMPT
             return (ENTRY_POINTS - covered) to (covered - ENTRY_POINTS)
         }
+
+        /** Revision `1.18`'s one, for the same reason [T42_ENTRY_POINTS] exists. */
+        val FEE_RECEIPT_ENTRY_POINTS: Set<String> = setOf("recordFeeReceipt")
 
         /** Decision W's sixteen, for the same reason [T42_ENTRY_POINTS] exists. */
         val REVIEW_ENTRY_POINTS: Set<String> = setOf(
@@ -678,11 +683,12 @@ class JsSurfaceTest {
         assertEquals(13, T42_ENTRY_POINTS.size, "T42's text says thirteen")
         assertEquals(5, T44_ENTRY_POINTS.size, "T44's text names three gaps and five entry points")
         assertEquals(
-            67,
+            68,
             ENTRY_POINTS.size,
-            "decision W's sixteen on top of T87's one on top of T86's one on top of T77's two on top of T76's one on top of T75's one on top of T72's one on top of T71's three on top of T65's one on top of T61's one on top of T60's two on top of T59's one on top of T55's two on top of T53's one on top of T52's one on top of T51's one on top of T50's one on top of T49's three on top of T48's two on top of T47's one on top of T44's five " +
+            "revision 1.18's one on top of decision W's sixteen on top of T87's one on top of T86's one on top of T77's two on top of T76's one on top of T75's one on top of T72's one on top of T71's three on top of T65's one on top of T61's one on top of T60's two on top of T59's one on top of T55's two on top of T53's one on top of T52's one on top of T51's one on top of T50's one on top of T49's three on top of T48's two on top of T47's one on top of T44's five " +
                 "on top of T43's six on top of T42's thirteen",
         )
+        assertTrue(FEE_RECEIPT_ENTRY_POINTS.all { it in ENTRY_POINTS }, "revision 1.18's `recordFeeReceipt` is exported")
         assertEquals(16, REVIEW_ENTRY_POINTS.size, "decision W's reviews cross sixteen")
         assertTrue(REVIEW_ENTRY_POINTS.all { it in ENTRY_POINTS }, "decision W's sixteen are exported")
         assertEquals(1, T87_ENTRY_POINTS.size, "T87's text crosses one")
@@ -738,7 +744,7 @@ class JsSurfaceTest {
                 T53_ENTRY_POINTS - T55_ENTRY_POINTS - T59_ENTRY_POINTS - T60_ENTRY_POINTS -
                 T61_ENTRY_POINTS - T65_ENTRY_POINTS - T71_ENTRY_POINTS - T72_ENTRY_POINTS -
                 T75_ENTRY_POINTS - T76_ENTRY_POINTS - T77_ENTRY_POINTS - T86_ENTRY_POINTS - T87_ENTRY_POINTS -
-                REVIEW_ENTRY_POINTS).size,
+                REVIEW_ENTRY_POINTS - FEE_RECEIPT_ENTRY_POINTS).size,
             "T43's text says six: seal, open, the two settlement checks, openOrder and stepOrder",
         )
         assertTrue(T42_ENTRY_POINTS.all { it in ENTRY_POINTS }, "T42's thirteen are still exported")
@@ -769,7 +775,7 @@ class JsSurfaceTest {
             pinned.none { it in REFUSAL_BY_VALUE_EXEMPT },
             "an exempt entry point is also pinned as swept, so one of the two lists is not what it says",
         )
-        assertEquals(66, pinned.size, "sixty-seven entry points less `capabilities`")
+        assertEquals(67, pinned.size, "sixty-eight entry points less `capabilities`")
     }
 
     /** The control for the test above: a pin missing any one entry point fails the equality. */

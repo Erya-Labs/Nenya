@@ -20,6 +20,7 @@ import kotlin.js.JsName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
@@ -291,6 +292,65 @@ class JsOrderEqualityTest {
     }
 
     /**
+     * [recordFeeReceipt] across the boundary: the machine's answer in every state, for the fee's
+     * receipt, the provider's, another order's, one that skipped check 6 and one the fee recipient
+     * sealed itself, each compared with the Kotlin answer in full.
+     */
+    @Test
+    @JsName("recordFeeReceipt_crosses_the_machine_s_answers")
+    fun `recordFeeReceipt crosses the machine's answers`() {
+        val receipts = listOf(
+            OrderFixtures.receipt(Payee.FEE),
+            OrderFixtures.receipt(Payee.PROVIDER),
+            OrderFixtures.receipt(Payee.FEE, index = OrderFixtures.OTHER_ORDER_INDEX),
+            OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
+            OrderFixtures.receiptThroughVerify(Payee.FEE),
+            OrderFixtures.receiptSealedBy(SettlementFixtures.feeRecipient(OrderFixtures.ORDER_INDEX), Payee.FEE),
+        )
+        val unpaidFee = OrderFixtures.advanced(
+            machine(),
+            OrderFixtures.orders().getValue(OrderState.AWAITING_PAYMENT),
+            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receipt(Payee.PROVIDER))),
+        )
+        val reasons = mutableSetOf<String?>()
+        for (order in OrderFixtures.orders().values + unpaidFee) {
+            for (receipt in receipts) {
+                val crossed = recordFeeReceipt(JsOrder(order), JsSettlement(receipt))
+                JsFlowFixtures.assertSameOutcome(
+                    crossed,
+                    machine().recordFeeReceipt(order, receipt),
+                    "a ${receipt.payee} receipt at ${order.state}",
+                )
+                reasons += crossed.reason
+            }
+        }
+        assertEquals(
+            setOf(
+                null,
+                TransitionRejection.WRONG_STATE_FOR_EVENT.name,
+                TransitionRejection.RECEIPT_NOT_REQUIRED.name,
+                TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER.name,
+                TransitionRejection.RECEIPT_PAYMENT_DUPLICATED.name,
+                TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED.name,
+                TransitionRejection.RECEIPT_NOT_FROM_BUYER.name,
+            ),
+            reasons,
+            "every answer it has must have crossed",
+        )
+        assertTrue(JsOrder(unpaidFee).feeOpen, "a page can see a paid order's fee is open")
+        assertFalse(
+            recordFeeReceipt(JsOrder(unpaidFee), JsSettlement(receipts.first())).order?.feeOpen ?: true,
+            "and that it no longer is",
+        )
+
+        val unverified = recordFeeReceipt(JsOrder(unpaidFee), unverifiedSettlement())
+        assertFalse(unverified.ok, "§9.4: a rail with no rule evidences nothing")
+        assertEquals(JsCrossing.UNCONSTRUCTIBLE_VALUE, unverified.reason)
+        assertEquals(JsCrossing.VOCABULARY, unverified.reasonVocabulary)
+        assertNull(unverified.order, "nothing was recorded")
+    }
+
+    /**
      * A `type` no §11.2 trigger answers to, and a required field left out: both the crossing's own,
      * both before the machine is reached.
      */
@@ -358,6 +418,7 @@ class JsOrderEqualityTest {
         // and cannot: an order with no `expiration` has no `→ expired` row to fire, which is the
         // very thing this scenario is about.
         val undatedOrder = machine().open(OrderEvent.Proposal(OrderFixtures.ORDER_ID, undated()))
+        val ownReceipt = OrderFixtures.receiptSealedBy(SettlementFixtures.provider(OrderFixtures.ORDER_INDEX))
         val out = mutableListOf<Scenario>()
 
         fun add(
@@ -544,11 +605,18 @@ class JsOrderEqualityTest {
 
         // -------------------------------------------------------------------- §9.2's receipt rules
         add(
-            "the provider's receipt with the fee recipient's missing",
+            "the fee recipient's receipt with the provider's missing",
             TransitionRejection.RECEIPTS_INCOMPLETE,
             state(OrderState.AWAITING_PAYMENT),
-            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receipt(Payee.PROVIDER))),
-            crossedReceipts(setOf(OrderFixtures.receipt(Payee.PROVIDER))),
+            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receipt(Payee.FEE))),
+            crossedReceipts(setOf(OrderFixtures.receipt(Payee.FEE))),
+        )
+        add(
+            "a receipt the provider sealed for its own invoice",
+            TransitionRejection.RECEIPT_NOT_FROM_BUYER,
+            state(OrderState.AWAITING_PAYMENT),
+            OrderEvent.ReceiptsVerified(setOf(ownReceipt)),
+            crossedReceipts(setOf(ownReceipt)),
         )
         add(
             "a receipt for an order that owes nobody anything",
@@ -588,13 +656,13 @@ class JsOrderEqualityTest {
             OrderEvent.ReceiptsVerified(
                 setOf(
                     OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receipt(Payee.FEE, stream = 0),
+                    OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
                 ),
             ),
             crossedReceipts(
                 setOf(
                     OrderFixtures.receipt(Payee.PROVIDER, stream = 0),
-                    OrderFixtures.receipt(Payee.FEE, stream = 0),
+                    OrderFixtures.receipt(Payee.FEE, stream = OrderFixtures.PROVIDERS_PAYMENT),
                 ),
             ),
         )

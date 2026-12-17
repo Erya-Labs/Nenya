@@ -63,7 +63,7 @@ class JsSettlementEqualityTest {
             assertTrue(settlement.evidenced, "§9.2's evidence exists for this receipt")
             assertEquals(payee.token, settlement.payee, "§8.6's payee role, as its token")
             assertEquals(
-                OrderFixtures.paymentHashFor(OrderFixtures.ORDER_INDEX, 0).toHex(),
+                OrderFixtures.paymentHashFor(OrderFixtures.ORDER_INDEX, 0, payee).toHex(),
                 settlement.paymentHashHex,
                 "§9.2 check 3's operand must be the `p` of the **stored** invoice, which is the " +
                     "hash of this stream's preimage by the other route",
@@ -177,6 +177,32 @@ class JsSettlementEqualityTest {
     }
 
     /**
+     * §9.2's sender rule across the boundary (revision `1.18`): with [verifySettlement]'s
+     * `buyerPubkey` given, the buyer's receipt evidences and one the provider sealed for its own
+     * invoice is the library's `RECEIPT_NOT_FROM_BUYER`. Left out, nobody asked and both evidence.
+     */
+    @Test
+    @JsName("verifySettlement_crosses_section_9_2_s_sender_rule")
+    fun `verifySettlement crosses §9_2's sender rule`() {
+        val index = OrderFixtures.ORDER_INDEX
+        val messages = OrderFixtures.messages(index, stream = 0)
+        val buyer = SettlementFixtures.buyer(index)
+        for (author in listOf(buyer, SettlementFixtures.provider(index), SettlementFixtures.feeRecipient(index))) {
+            for (named in listOf(buyer, buyer.uppercase(), null)) {
+                val crossed = verifyBothWays(
+                    "a receipt sealed by $author, the buyer named as $named",
+                    messages.receiptRumor(Payee.PROVIDER, author),
+                    messages.store,
+                    named,
+                )
+                val counts = named == null || author == buyer
+                assertEquals(counts, crossed.ok)
+                if (!counts) assertEquals(SettlementRejection.RECEIPT_NOT_FROM_BUYER.name, crossed.reason)
+            }
+        }
+    }
+
+    /**
      * §7.4's `kind:14` offered as a receipt: the crossing's own refusal, because the library's
      * decoder has no parameter for one.
      *
@@ -246,14 +272,16 @@ class JsSettlementEqualityTest {
         what: String,
         rumor: AttributedRumor.Bound,
         store: PaymentRequestStore,
+        buyer: String? = null,
     ): JsSettlementResult {
         val expected = JsFlowFixtures.settlementAnswerOf {
-            Settlement.verify(PaymentReceipt.decode(rumor), store, OrderFixtures.TERMS.split)
+            Settlement.verify(PaymentReceipt.decode(rumor), store, OrderFixtures.TERMS.split, buyer)
         }
         val crossed = verifySettlement(
             receipt = JsRumor(rumor),
             store = JsFlowFixtures.crossed(store),
             terms = JsBoundaryFixtures.crossed(OrderFixtures.TERMS),
+            buyerPubkey = buyer,
         )
         JsFlowFixtures.assertSameSettlement(crossed, expected, what)
         return crossed
