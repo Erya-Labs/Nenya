@@ -2,6 +2,7 @@ package dev.eryalabs.nenya.settlement
 
 import dev.eryalabs.nenya.order.OrderEvent
 import dev.eryalabs.nenya.order.OrderFixtures
+import dev.eryalabs.nenya.order.OrderOutcome
 import dev.eryalabs.nenya.order.OrderState
 import dev.eryalabs.nenya.order.TransitionRejection
 import dev.eryalabs.nenya.payment.Payee
@@ -21,6 +22,10 @@ import kotlin.test.assertTrue
  * that passes all six numbered checks. Each forged receipt here does pass them, through plain
  * `Settlement.verify` with no buyer named, which is the negative control: what refuses it is the
  * question about the sender and nothing else.
+ *
+ * An order can be opened in two ways. From the buyer's `type=1` it knows its buyer and asks the question
+ * itself. From typed values it knows none, and takes only a receipt of which the question was asked when
+ * it was verified.
  */
 class ReceiptSenderTest {
 
@@ -119,24 +124,64 @@ class ReceiptSenderTest {
     }
 
     /**
-     * The limit of the rule, so that it is a known one: an order opened from typed values records no
-     * buyer, and this machine has nothing to compare the seal with. Its caller names the buyer to
-     * `Settlement.verify`, which the first test here is.
+     * Both ways of opening an order, in both states a payment is counted in. The receipt nobody asked
+     * about is refused where no buyer is known, the provider's forgery and the buyer's own alike; with the
+     * buyer named the buyer's own counts, and the forgery evidences nothing to offer. The order opened from
+     * the buyer's `type=1` compares the seal itself, so there the buyer's own counts unasked.
      */
-    @JsName("an_order_opened_from_typed_values_records_no_buyer_and_cannot_ask")
+    @JsName("an_order_that_knows_no_buyer_refuses_a_receipt_whose_sender_nobody_compared")
     @Test
-    fun `an order opened from typed values records no buyer and cannot ask`() {
-        val chain = OrderFixtures.chain()
-        var order = machine.open(OrderEvent.Proposal(OrderFixtures.ORDER_ID, OrderFixtures.TERMS))
-        assertNull(order.buyer)
-        for (event in listOf(
-            OrderEvent.AcceptanceReceived(chain.accepted),
-            OrderEvent.DeliveryCommitted(OrderFixtures.blob.commitment, dev.eryalabs.nenya.order.Party.PROVIDER),
-            OrderEvent.PaymentRequestsReceived(chain.requests),
-            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receiptSealedBy(SettlementFixtures.provider(index)))),
-        )) {
-            order = OrderFixtures.advanced(machine, order, event)
+    fun `an order that knows no buyer refuses a receipt whose sender nobody compared`() {
+        val typed = OrderFixtures.typedOrders()
+        assertEquals(setOf(OrderState.COMMITTED, OrderState.AWAITING_PAYMENT), typed.keys)
+        for ((state, order) in typed) {
+            assertNull(order.buyer, "$state: typed values name no buyer")
+            for (author in listOf(SettlementFixtures.provider(index), buyer)) {
+                val unasked = OrderFixtures.receiptSealedBy(author)
+                assertFalse(unasked.buyerChecked)
+                val refused = OrderFixtures.refusal(machine, order, OrderEvent.ReceiptsVerified(setOf(unasked)))
+                assertEquals(TransitionRejection.RECEIPT_SENDER_NOT_CHECKED, refused.reason, "$state")
+                assertEquals(state, refused.order.state)
+            }
+            val asked = assertIs<Settlement.Evidenced>(verify(receipt(Payee.PROVIDER, buyer), buyer))
+            assertEquals(
+                OrderState.PAID,
+                OrderFixtures.advanced(machine, order, OrderEvent.ReceiptsVerified(setOf(asked))).state,
+                "$state: with the buyer named the same receipt counts",
+            )
+
+            val known = OrderFixtures.orders().getValue(state)
+            assertEquals(buyer, known.buyer, "$state: the `type=1` names it")
+            val unasked = OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receiptSealedBy(buyer)))
+            assertEquals(OrderState.PAID, OrderFixtures.advanced(machine, known, unasked).state)
         }
-        assertEquals(OrderState.PAID, order.state)
+    }
+
+    /** The same for the fee's receipt, recorded on its own and offered beside the provider's. */
+    @JsName("a_fee_receipt_whose_sender_nobody_compared_is_not_recorded_on_an_order_that_knows_no_buyer")
+    @Test
+    fun `a fee receipt whose sender nobody compared is not recorded on an order that knows no buyer`() {
+        val order = OrderFixtures.typedOrders().getValue(OrderState.AWAITING_PAYMENT)
+        fun check(author: String, named: String?) = Settlement.verifyFeeReceipt(
+            receipt(Payee.FEE, author),
+            messages.store,
+            order,
+            messages.earlierPoints,
+            named,
+        )
+        for (author in listOf(SettlementFixtures.feeRecipient(index), buyer)) {
+            val unasked = assertIs<Settlement.Evidenced>(check(author, named = null))
+            assertFalse(unasked.buyerChecked)
+            val refused = assertIs<OrderOutcome.Refused>(machine.recordFeeReceipt(order, unasked))
+            assertEquals(TransitionRejection.RECEIPT_SENDER_NOT_CHECKED, refused.reason)
+
+            val provider = assertIs<Settlement.Evidenced>(verify(receipt(Payee.PROVIDER, buyer), buyer))
+            val paid = OrderFixtures.advanced(machine, order, OrderEvent.ReceiptsVerified(setOf(provider, unasked)))
+            assertEquals(OrderState.PAID, paid.state, "the provider's still counts")
+            assertTrue(paid.feeOpen, "and the fee's is left out")
+        }
+        val asked = assertIs<Settlement.Evidenced>(check(buyer, named = buyer))
+        val recorded = assertIs<OrderOutcome.Advanced>(machine.recordFeeReceipt(order, asked))
+        assertTrue(recorded.order.feeReceiptVerified, "with the buyer named it is recorded")
     }
 }

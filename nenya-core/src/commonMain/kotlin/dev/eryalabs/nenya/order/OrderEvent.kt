@@ -101,7 +101,7 @@ public enum class DeliveryFailure {
  *
  * ### §11.2 does not fully supply this vocabulary, and the gap is recorded rather than papered
  *
- * Eleven of §11.2's fourteen rows name a trigger. Three say only "as above":
+ * Twelve of §11.2's fifteen rows name a trigger. Three say only "as above":
  * `accepted → cancelled / expired`, `committed → cancelled / expired / disputed` and
  * `awaiting_payment → cancelled / expired / disputed`. For `cancelled` and `expired` "above"
  * resolves — the `proposed` rows name both triggers. **For `disputed` it does not resolve at
@@ -443,19 +443,22 @@ public sealed interface OrderEvent {
      *
      * §8.5 is why this event exists as its own thing rather than folding into the receipt: the
      * fee **payment request** is accepted as part of `committed → awaiting_payment` and nowhere
-     * earlier, while the fee **payment** may not happen before `awaiting_payment` at all. A rule
+     * earlier, while the fee **payment** may not happen while the order is `committed` at all. A rule
      * that rejected the fee `type=2` while the order was still `committed` would make
-     * `awaiting_payment` unreachable for every fee-bearing order — §8.5 says so in those words,
-     * and §11.3 invariant 2 says a test that forbids the request rather than the payment is
-     * testing the wrong thing.
+     * `awaiting_payment` unreachable for every fee-bearing order.
+     *
+     * An order that became `paid` from `committed` is past this event (revision `1.18`). A fee request
+     * that arrives then is accepted into the store by `AcceptedPaymentRequest.accept` and offered
+     * here no more: it moves no state, and its receipt goes to `OrderMachine.recordFeeReceipt`.
      */
     public class PaymentRequestsReceived(
 
         /**
          * The `type=2`s accepted and stored for this order, one per payee (§8.6).
          *
-         * The payees they name MUST equal the required set (§9.2, §11.2): a missing one leaves the
-         * order `committed`, and a surplus one is refused — §8.6 and §8.3 both say a fee request
+         * The payees they name MUST equal the required set (§9.2, §11.2): a missing one, or a fee
+         * request with the payment hash of the provider's (§8.6), leaves the order `committed`, and a
+         * surplus one is refused — §8.6 and §8.3 both say a fee request
          * for an expected amount of `0` MUST be rejected, and §8.1 says every fee invoice for an
          * order proposed with no `fee` tag MUST be refused.
          */
@@ -667,8 +670,10 @@ public sealed interface OrderEvent {
      * (§9.1, §9.2 checks 2 and 3) **and** a BOLT-11 string it compared byte-identically against
      * the `type=2` it stored for the same order and payee (§9.2 check 1). A wallet's
      * `CLAIMS_SETTLED`, a counterparty's `status=paid` and a relay's acceptance are none of them
-     * constructible into one, which is what makes `awaiting_payment → paid` unreachable from an
-     * assertion.
+     * constructible into one, which is what makes `paid` unreachable from an assertion.
+     *
+     * Legal from `awaiting_payment`, and from `committed` while the fee's request has not come
+     * (revision `1.18`): a payment to the provider that is verified ends that wait (§8.8, §11.2).
      *
      * ### Why the element type is `Settlement.Evidenced` and not `VerifiedPayment`
      *
@@ -704,12 +709,14 @@ public sealed interface OrderEvent {
          * The provider's verified receipt (§9.2, §11.2), and the fee recipient's if the caller has
          * it, each naming **this** order.
          *
-         * Without the provider's the order stays `awaiting_payment`. The fee recipient's is not
+         * Without the provider's the order stays where it is. The fee recipient's is not
          * waited for (revision `1.18`): offer the provider's alone as soon as it verifies, and give
          * the fee's to `OrderMachine.recordFeeReceipt`. One offered here is recorded when that
          * function would record it and left out when it would refuse it, and the order moves either
          * way. A provider receipt naming another order is refused before anything else is asked
-         * ([TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER]).
+         * ([TransitionRejection.RECEIPT_FOR_ANOTHER_ORDER]), and so is one whose sender was compared
+         * with nobody, on an order that records no buyer
+         * ([TransitionRejection.RECEIPT_SENDER_NOT_CHECKED]).
          */
         public val receipts: Set<Settlement.Evidenced>,
     ) : Local

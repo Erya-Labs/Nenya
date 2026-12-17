@@ -32,8 +32,9 @@ public enum class Payee(
         /**
          * The payees a payment is **required** to, per §8.3 and §11.1's `awaiting_payment` row: a
          * payee is required when the terms name it **and** its expected amount is non-zero. The
-         * buyer's order waits at `committed` for a payment request from each. It becomes `paid` on
-         * the provider's receipt alone, as a provider's release does (§9.2).
+         * buyer's order waits at `committed` for a payment request from each, before any payment. It
+         * becomes `paid` on the provider's receipt alone (§9.2), and a provider's release needs no
+         * more.
          *
          * Both halves bite, in different places.
          *
@@ -171,19 +172,21 @@ public enum class PaymentCheck {
     /**
      * §9.2 check 6, second obligation — the sealing key is the fee recipient's (§8.7).
      *
-     * Performed on the same path, and against the seal the stored `type=2` arrived under rather
-     * than the receipt's own: a fee receipt is authored by the buyer (§9.2's worked example), so
-     * the literal reading would refuse every conformant one. See `Settlement.verifyFeeReceipt`.
+     * Performed on the same path, against the seal the stored `type=2` arrived under: the fee
+     * payment request is sealed by the fee recipient and the receipt for it by the buyer. See
+     * `Settlement.verifyFeeReceipt`.
      * The equality is checked; no BIP-340 signature behind it is verified by anybody here.
      */
     FEE_SEALING_KEY,
 
     /**
-     * §9.2 check 6, third obligation — the order has reached `awaiting_payment` (§8.5).
+     * §9.2 check 6, third obligation — the order is `awaiting_payment`, `paid`, `released` or
+     * `settled` (§8.5).
      *
      * Performed on the same path, read from the order the state machine produced and never from a
-     * status token a counterparty sent. `paid`, `released` and `settled` pass it too. It governs the fee **receipt** and deliberately not the
-     * fee payment **request**, which §8.5 accepts as part of `committed → awaiting_payment`.
+     * status token a counterparty sent. It governs the fee **receipt** and deliberately not the fee
+     * payment **request**, which §8.5 accepts as part of `committed → awaiting_payment`, or later on
+     * an order that became `paid` without it.
      */
     FEE_STATE_PRECONDITION,
 }

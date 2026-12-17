@@ -105,7 +105,7 @@ public fun openOrderFromProposal(
 }
 
 /**
- * §11.2's fourteen rows: one event offered to one order, which moves or does not.
+ * §11.2's fifteen rows: one event offered to one order, which moves or does not.
  *
  * ### This facade cannot become a second opinion about an order
  *
@@ -152,7 +152,11 @@ public fun stepOrder(
  *
  * The order does not move: the answer's `order` is in the state it was in, with
  * [JsOrder.feeReceiptVerified] true and [JsOrder.feeOpen] false. Legal in `awaiting_payment`, `paid`,
- * `released` and `settled`, so before or after `paid` (§8.5, §9.2).
+ * `released` and `settled`, so before or after `paid` (§8.5, §9.2). That includes a fee whose request
+ * was accepted only after the order became `paid` from `committed`.
+ *
+ * An order started with [openOrder] records no buyer, and refuses a settlement whose
+ * [JsSettlement.buyerChecked] is false: `RECEIPT_SENDER_NOT_CHECKED`.
  *
  * @param order the order as it stands.
  * @param settlement the fee receipt, as [verifyFeeReceipt] answered it. An unverified one is
@@ -834,8 +838,9 @@ public class JsOrder internal constructor(internal val order: Order) {
     public val feeConfirmationRequired: Boolean get() = order.terms.split.term.confirmationRequired
 
     /**
-     * True exactly when §8.3's split requires a `payee=fee` invoice at all. The buyer's order waits
-     * for that invoice at `committed`, and waits for its receipt nowhere (§9.2): see [feeOpen].
+     * True exactly when §8.3's split requires a `payee=fee` invoice at all. Before any payment the
+     * buyer's order waits for that invoice at `committed`; a verified payment to the provider ends the
+     * wait (§8.8). It waits for the fee's receipt nowhere (§9.2): see [feeOpen].
      */
     public val feePayeeRequired: Boolean get() = order.terms.split.feePayeeRequired
 
@@ -843,8 +848,10 @@ public class JsOrder internal constructor(internal val order: Order) {
     public val feeReceiptVerified: Boolean get() = order.feeReceiptVerified
 
     /**
-     * True when this order owes a fee, has reached `awaiting_payment`, and holds no fee receipt. A
-     * `paid`, `released` or `settled` order can answer true. See `Order.feeOpen`.
+     * True when this order owes a fee, is `awaiting_payment`, `paid`, `released` or `settled`, and
+     * holds no fee receipt. It records only that none has come: where the fee's invoice ran out unpaid,
+     * the fee can no longer be paid through this order (§8.6) and a page does not go on asking for it.
+     * See `Order.feeOpen`.
      */
     public val feeOpen: Boolean get() = order.feeOpen
 
@@ -1132,7 +1139,8 @@ public class JsOrderEvent public constructor(
     /**
      * §9.2's verified receipts, for `receipts_verified` — the provider's, from [verifySettlement].
      *
-     * Offer it as soon as it verifies. The order does not wait for the fee's, which goes to
+     * Offer it as soon as it verifies, whether the order is `AWAITING_PAYMENT` or still `COMMITTED`:
+     * both become `PAID` (§8.8, §11.2). The order does not wait for the fee's, which goes to
      * [recordFeeReceipt]; one from [verifyFeeReceipt] may be in this array beside the provider's.
      *
      * Each must be `evidenced`: `OrderEvent.ReceiptsVerified` takes §9.2 **evidence**, and §9.4's

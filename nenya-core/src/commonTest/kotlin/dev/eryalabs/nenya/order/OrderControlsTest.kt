@@ -1284,6 +1284,35 @@ class OrderControlsTest {
     // ---------------------------------------------------------------- §12 item 11
 
     /**
+     * §8.6, revision `1.18`: a set whose two invoices have one payment hash holds no fee request. No store
+     * of this library keeps both, so the set is put together from two.
+     */
+    @JsName("two_requests_with_one_payment_hash_do_not_reach_awaiting_payment")
+    @Test
+    fun `two requests with one payment hash do not reach awaiting_payment`() {
+        val committed = OrderFixtures.orders().getValue(OrderState.COMMITTED)
+        val provider = OrderFixtures.chain().request(Payee.PROVIDER)
+        val sameHash = OrderFixtures.messages(OrderFixtures.ORDER_INDEX, OrderFixtures.PROVIDERS_PAYMENT)
+            .store.find(OrderFixtures.ORDER_ID, Payee.FEE)
+        val refused = OrderFixtures.refusal(
+            machine,
+            committed,
+            OrderEvent.PaymentRequestsReceived(setOf(provider, assertNotNull(sameHash))),
+        )
+        assertEquals(TransitionRejection.PAYMENT_REQUESTS_INCOMPLETE, refused.reason)
+        assertEquals(OrderState.COMMITTED, refused.order.state)
+        assertEquals(
+            OrderState.AWAITING_PAYMENT,
+            OrderFixtures.advanced(
+                machine,
+                committed,
+                OrderEvent.PaymentRequestsReceived(setOf(provider, OrderFixtures.chain().request(Payee.FEE))),
+            ).state,
+            "with a hash of its own the fee's request counts",
+        )
+    }
+
+    /**
      * §12 item 11 and STOP RULE 14: an order's terms and its state are private-channel content and
      * MUST NOT appear in a log, a crash report, or the string representation of anything this
      * library exposes.

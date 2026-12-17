@@ -609,6 +609,13 @@ class JsOrderEqualityTest {
             crossedReceipts(setOf(ownReceipt)),
         )
         add(
+            "a receipt whose sender nobody compared, for an order that knows no buyer",
+            TransitionRejection.RECEIPT_SENDER_NOT_CHECKED,
+            OrderFixtures.typedOrders().getValue(OrderState.AWAITING_PAYMENT),
+            OrderEvent.ReceiptsVerified(setOf(OrderFixtures.receipt(Payee.PROVIDER))),
+            crossedReceipts(setOf(OrderFixtures.receipt(Payee.PROVIDER))),
+        )
+        add(
             "a receipt for an order that owes nobody anything",
             TransitionRejection.RECEIPT_NOT_REQUIRED,
             free[OrderState.AWAITING_PAYMENT] ?: fail("a free order must reach awaiting_payment"),

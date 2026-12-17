@@ -232,8 +232,8 @@ internal object Section84 {
      */
     val divergenceClause: String by lazy {
         val body = SpecTagShapes.sectionLines(HEADING).joinToString(" ")
-        if ("MUST abort the order" !in body) {
-            fail("§8.4 in ${SpecTagShapes.specPath()} no longer requires a divergence abort the order")
+        if ("MUST be rejected and changes no state of the order" !in body) {
+            fail("§8.4 in ${SpecTagShapes.specPath()} no longer requires a divergence be rejected with no state changed")
         }
         body
     }

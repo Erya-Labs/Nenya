@@ -30,7 +30,8 @@ class FeeRequestWaitRuleTest {
         "### 8.8 " to "A buyer's order whose `fee_msat` (§8.3) is not `0` does not reach `awaiting_payment` without " +
             "a valid fee request (`kind:16` `type=2`, `payee=fee`; §11.2).",
         "### 8.8 " to "While its order waits in `committed` for that request, the buyer SHOULD NOT pay the " +
-            "provider's invoice: a cancellation does not recover a payment.",
+            "provider's invoice, and an implementation SHOULD present that invoice for payment only once the fee " +
+            "request is accepted: a cancellation does not recover a payment.",
         "### 8.8 " to "An implementation MUST surface that wait as the distinct, named condition *waiting for the " +
             "fee request*, never as a generic failure, and MUST offer the buyer a cancellation while it lasts.",
         "### 8.8 " to "§8.4 governs a fee request refused for its `fee` tag.",

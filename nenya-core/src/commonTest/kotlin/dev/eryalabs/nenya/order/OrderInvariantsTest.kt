@@ -78,12 +78,13 @@ class OrderInvariantsTest {
     // ---------------------------------------------------------------- invariant 2
 
     /**
-     * §11.3 invariant 2 — no `payee=fee` **receipt** is accepted before `awaiting_payment`.
+     * §11.3 invariant 2 — no `payee=fee` **receipt** is accepted while the order is `proposed`,
+     * `accepted` or `committed`.
      *
      * And the half §11.3 spells out in so many words: the fee **payment request** is a different
-     * object, accepted exactly once as part of `committed → awaiting_payment`. A test that forbade
-     * the request rather than the payment "makes every fee-bearing order unreachable and is
-     * testing the wrong thing" (§8.5, §11.3).
+     * object, accepted at most once, as part of `committed → awaiting_payment` or after `committed →
+     * paid` (`CommittedToPaidTest`). A test that forbade the request rather than the payment "makes
+     * every fee-bearing order unreachable and is testing the wrong thing" (§8.5, §11.3).
      */
     @JsName("invariant_2_no_fee_receipt_before_awaiting_payment_while_the_fee_request_is_accepted_there")
     @Test
@@ -93,9 +94,20 @@ class OrderInvariantsTest {
         for (state in listOf(OrderState.PROPOSED, OrderState.ACCEPTED, OrderState.COMMITTED)) {
             val refusal = OrderFixtures.refusal(machine, orders.getValue(state), feeReceipt)
             assertEquals(
-                TransitionRejection.WRONG_STATE_FOR_EVENT,
+                // `committed` takes the provider's receipt, so there the fee's is not the one it asks for.
+                if (state == OrderState.COMMITTED) {
+                    TransitionRejection.RECEIPTS_INCOMPLETE
+                } else {
+                    TransitionRejection.WRONG_STATE_FOR_EVENT
+                },
                 refusal.reason,
                 "§8.5: no fee may be *paid* before `awaiting_payment`; $state accepted one",
+            )
+            val recording = machine.recordFeeReceipt(orders.getValue(state), OrderFixtures.receipt(Payee.FEE))
+            assertEquals(
+                TransitionRejection.WRONG_STATE_FOR_EVENT,
+                (recording as? OrderOutcome.Refused)?.reason,
+                "nor is one recorded at $state",
             )
         }
 

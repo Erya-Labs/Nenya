@@ -77,7 +77,7 @@ import kotlin.test.fail
  * T98: a fee is not enforced against the buyer, and §11's table is the buyer's order (decision U). The
  * provider releases on its own receipt alone, through [verifySettlement] and [buildReleaseAfterPayment]
  * called directly, since [Trade.paid] pays the fee; the buyer's order refuses that release until it is
- * `paid`. An order the provider opens wants the fee request too.
+ * `paid`. An order the provider opens wants the fee request too, or the payment.
  *
  * Revision `1.18`: the buyer's order is `paid` on the provider's receipt, and [recordFeeReceipt] records
  * the fee's afterwards ([Trade.paid]). Three cheats on that: a fee bill nobody can pay, which holds
@@ -92,7 +92,7 @@ import kotlin.test.fail
  * a proposal naming the provider answers true and still builds and is accepted, since it is a warning.
  *
  * T116: a fee recipient that holds §8.7's copy and never answers (decision V). With no fee request
- * the buyer's fee-bearing order does not pass `committed`, and the buyer leaves it by §11.2's
+ * and no payment the buyer's fee-bearing order does not pass `committed`, and the buyer leaves it by §11.2's
  * cancellation, sealed to the provider: its own order and the one the provider opened read
  * `cancelled`, where the fee recipient's own `cancelled` is §11.2's wrong sender. Before `paid` the
  * same cancellation also ends an order at `awaiting_payment`.
@@ -100,8 +100,8 @@ import kotlin.test.fail
  * T117: what that cancellation does not do (decision V). A fee request arriving after it is still built
  * and stored, but the `cancelled` order takes no step on it (§11.3 invariant 3) and refuses its fee
  * receipt. A provider paid while the order waited holds evidence the cancel does not touch, and its
- * release still builds, while the cancelled order refuses it. With no cancel, the late request and the
- * same evidence take the order through §11.2's rows to `paid`.
+ * release still builds, while the cancelled order refuses it. With no cancel, that evidence makes the
+ * order `paid` from `committed` (revision `1.18`), or from `awaiting_payment` once the request is in.
  *
  * The clock is [OrderFixtures.BEFORE_DEADLINES] throughout: before the proposal's `expiration`, so the
  * acceptance builds, and before `deliver_by`, so no deadline row fires. Each invoice is stamped
@@ -595,6 +595,45 @@ class JsTradeWalkthroughTest {
     }
 
     /**
+     * The same fee bill, arriving before the provider's. It is accepted, as nothing is wrong with it
+     * alone, and it gives way to the provider's: the page's `remove` drops it, the order waits again, and
+     * a fee bill with a hash of its own lets it move.
+     */
+    @Test
+    @JsName("a_fee_bill_that_came_first_with_the_provider_s_payment_hash_gives_way")
+    fun `a fee bill that came first with the provider's payment hash gives way`() {
+        val trade = Trade(answers = false)
+        val copy = trade.inbox(trade.feeRecipient).single()
+        val sameHash = trade.feeRequestFrom(copy, trade.invoice(Trade.PROVIDER_PREIMAGE, OrderFixtures.TERMS.split.fee))
+        val store = JsFlowFixtures.CrossedStore()
+        fun accept(request: Delivered) = acceptPaymentRequest(
+            request.toRecipient,
+            trade.proposal.toSelf,
+            trade.acceptance.toRecipient,
+            trade.provider.key,
+            store.seam,
+            trade.environment,
+            arrayOf(trade.proposalSighting, trade.acceptanceSighting),
+            trade.committed,
+        )
+
+        assertTrue(accept(sameHash).ok, "nothing is wrong with the fee bill alone")
+        assertEquals(1, store.size)
+        val provider = accept(trade.providerRequest)
+        assertTrue(provider.ok, "§8.6: the provider's is not the one refused: ${provider.reason} — ${provider.detail}")
+        assertNull(store.find(trade.orderIdHex, Payee.FEE.token), "the fee bill gave way")
+        assertEquals(SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE.name, accept(sameHash).reason, "for good")
+
+        val sound = accept(trade.lateFeeRequest())
+        val requests = listOfNotNull(provider.request, sound.request)
+        val awaiting = trade.step(
+            trade.committed,
+            JsOrderEvent(type = "payment_requests_received", requests = requests.toTypedArray()),
+        )
+        assertEquals("AWAITING_PAYMENT", awaiting.state)
+    }
+
+    /**
      * The provider made its invoice, so it holds the preimage and writes the buyer's receipt itself,
      * for a payment that never happened. With the buyer's key named, [verifySettlement] refuses it on
      * both sides; without it the receipt evidences, and then the order and the release each refuse it.
@@ -663,8 +702,8 @@ class JsTradeWalkthroughTest {
     /**
      * T98: an order the provider opens from the proposal it received, stepped over its own acceptance
      * and commitment copies. Its own invoice record alone, offered as `payment_requests_received`, is
-     * refused `PAYMENT_REQUESTS_INCOMPLETE` and the order stays `committed`: §11's table is the buyer's,
-     * and the fee request is not sent to the provider.
+     * refused `PAYMENT_REQUESTS_INCOMPLETE` and the order stays `committed` until the payment: the fee
+     * request is not sent to the provider.
      */
     @Test
     @JsName("an_order_the_provider_opens_with_its_own_request_alone_is_refused_PAYMENT_REQUESTS_INCOMPLETE")
@@ -881,32 +920,75 @@ class JsTradeWalkthroughTest {
     }
 
     /**
-     * T117: the buyer pays the provider while its order waits at `committed`. The provider receipt
-     * verifies against the buyer's store, which reads no order, and `receipts_verified` there is §11.2's
-     * wrong state. The buyer then cancels: the provider's release on its own evidence still builds and
-     * decodes, and the cancelled order refuses it `RELEASE_ORDER_NOT_PAID`. The order the provider opened
-     * reads `cancelled` while the provider holds evidence of its payment, so a cancel recovers nothing.
+     * Revision `1.18`: the buyer pays the provider while its order waits at `committed`, and the provider's
+     * receipt makes that order `paid`. So does it the order the provider opened, which no fee request
+     * reaches. A cancel after that is too late for both, and the release is read. A fee request that
+     * arrives then is accepted and its receipt recorded, and the order stays `paid`.
      */
     @Test
-    @JsName("a_provider_paid_while_the_order_waits_is_evidenced_and_a_cancel_changes_nothing_the_release_reads")
-    fun `a provider paid while the order waits is evidenced and a cancel changes nothing the release reads`() {
+    @JsName("a_provider_paid_while_the_order_waits_makes_both_orders_paid_and_a_late_fee_is_recorded")
+    fun `a provider paid while the order waits makes both orders paid and a late fee is recorded`() {
         val waiting = Trade(answers = false)
         val committed = waiting.requestsReceived.order ?: fail("a refused step hands the order back")
         val receipt = waiting.providerReceipt(Trade.PROVIDER_PREIMAGE)
 
-        val buyerCheck = verifySettlement(receipt.toSelf, waiting.buyerStore.seam, waiting.buyerTerms)
-        val early = buyerCheck.settlement ?: fail("the provider payment must verify: ${buyerCheck.reason}")
-        assertTrue(early.evidenced, "§9.2's evidence exists for the provider payment at `committed`")
-        val tooSoon = stepOrder(
-            waiting.machine,
-            committed,
-            JsOrderEvent(type = "receipts_verified", settlements = arrayOf(early)),
-        )
-        assertFalse(tooSoon.ok, "§11.2: `receipts_verified` is not a transition out of `committed`")
-        assertEquals(TransitionRejection.WRONG_STATE_FOR_EVENT.name, tooSoon.reason)
-        assertEquals("COMMITTED", tooSoon.order?.state, "the order is handed back unchanged")
+        val buyerCheck = verifySettlement(receipt.toSelf, waiting.buyerStore.seam, waiting.buyerTerms, waiting.buyer.key)
+        val payment = buyerCheck.settlement ?: fail("the provider payment must verify: ${buyerCheck.reason}")
+        val paid = waiting.step(committed, JsOrderEvent(type = "receipts_verified", settlements = arrayOf(payment)))
+        assertEquals("PAID", paid.state, "§11.2's `committed → paid`, the buyer's order")
+        assertTrue(paid.feeOpen)
 
-        val providerOrder = waiting.providerCommitted()
+        val own = waiting.providerOwnSettlement(receipt)
+        val providerPaid = waiting.step(
+            waiting.providerCommitted(),
+            JsOrderEvent(type = "receipts_verified", settlements = arrayOf(own)),
+        )
+        assertEquals("PAID", providerPaid.state, "and the order the provider opened")
+
+        val cancel = waiting.buyerCancellation()
+        for ((order, proposal, update) in listOf(
+            Triple(paid, waiting.proposal.toSelf, cancel.toSelf),
+            Triple(providerPaid, waiting.proposal.toRecipient, cancel.toRecipient),
+        )) {
+            val late = stepOrderWithStatusUpdate(waiting.machine, order, proposal, update, waiting.provider.key)
+            assertFalse(late.ok, "§11.2: a paid order is not cancelled")
+            assertEquals(TransitionRejection.CANCELLATION_TOO_LATE.name, late.reason)
+            assertEquals("PAID", late.order?.state, "the order is handed back unchanged")
+        }
+        val release = waiting.send(waiting.releaseOn(own), waiting.provider, waiting.buyer).toRecipient
+        assertEquals("RELEASED", waiting.stepped(waiting.receivedRelease(paid, release)).state)
+
+        val late = waiting.lateFeeRequest()
+        val both = waiting.buyerRecords + waiting.buyerAccepts(late)
+        val requests = stepOrder(
+            waiting.machine,
+            paid,
+            JsOrderEvent(type = "payment_requests_received", requests = both.toTypedArray()),
+        )
+        assertEquals(TransitionRejection.WRONG_STATE_FOR_EVENT.name, requests.reason, "the late request moves no state")
+        val feeCheck = verifyFeeReceipt(
+            waiting.feeReceipt().toSelf,
+            waiting.buyerStore.seam,
+            paid,
+            arrayOf(waiting.proposalSighting, waiting.acceptanceSighting, waiting.feeRequestSightingOf(late)),
+        )
+        val fee = feeCheck.settlement ?: fail("the late fee receipt must verify: ${feeCheck.reason} — ${feeCheck.detail}")
+        val recorded = waiting.stepped(recordFeeReceipt(paid, fee), "the late fee receipt")
+        assertEquals("PAID", recorded.state)
+        assertFalse(recorded.feeOpen)
+    }
+
+    /**
+     * The other order of events: the cancel counted before the receipt was seen, so both orders are
+     * `cancelled`. The evidence of the payment exists all the same, and a cancel recovers nothing: the
+     * provider's release still builds on it, and the cancelled order refuses both.
+     */
+    @Test
+    @JsName("a_cancel_that_counted_before_the_receipt_changes_nothing_the_release_rests_on")
+    fun `a cancel that counted before the receipt changes nothing the release rests on`() {
+        val waiting = Trade(answers = false)
+        val committed = waiting.requestsReceived.order ?: fail("a refused step hands the order back")
+        val receipt = waiting.providerReceipt(Trade.PROVIDER_PREIMAGE)
         val cancel = waiting.buyerCancellation()
         val cancelled = waiting.stepped(
             stepOrderWithStatusUpdate(waiting.machine, committed, waiting.proposal.toSelf, cancel.toSelf, waiting.provider.key),
@@ -915,30 +997,23 @@ class JsTradeWalkthroughTest {
         assertEquals("CANCELLED", cancelled.state)
 
         val own = waiting.providerOwnSettlement(receipt)
+        val tooLate = stepOrder(
+            waiting.machine,
+            cancelled,
+            JsOrderEvent(type = "receipts_verified", settlements = arrayOf(own)),
+        )
+        assertEquals(TransitionRejection.STATE_IS_TERMINAL.name, tooLate.reason, "a cancelled order takes no receipt")
         val built = waiting.releaseOn(own)
         assertTrue(built.ok, "§10.3: the release rests on the provider's evidence alone: ${built.reason} — ${built.detail}")
         val release = waiting.send(built, waiting.provider, waiting.buyer).toRecipient
         assertTrue(decodeRelease(release).ok, "the buyer still reads the release")
         assertNotStepped(waiting.receivedRelease(cancelled, release), ChannelRejection.RELEASE_ORDER_NOT_PAID.name, "ChannelRejection")
-
-        val provider = waiting.stepped(
-            stepOrderWithStatusUpdate(
-                waiting.machine,
-                providerOrder,
-                waiting.proposal.toRecipient,
-                cancel.toRecipient,
-                waiting.provider.key,
-            ),
-            "the buyer's cancellation offered to the provider's COMMITTED order",
-        )
-        assertEquals("CANCELLED", provider.state, "the provider's order reads the cancellation")
-        assertTrue(own.evidenced, "while the provider holds evidence of its payment")
     }
 
     /**
-     * T117's control: the same wait with no cancel. A fee request that arrives later is accepted, and
-     * `payment_requests_received` with both records takes the order to `awaiting_payment`; the provider
-     * evidence checked at `committed` then takes it to `paid`, the fee receipt recorded first.
+     * The same wait with no cancel and the receipt offered late. A fee request that arrives first is
+     * accepted, and `payment_requests_received` with both records takes the order to `awaiting_payment`;
+     * the provider evidence checked at `committed` then takes it to `paid`, the fee receipt recorded first.
      */
     @Test
     @JsName("with_no_cancel_a_late_fee_request_and_the_early_provider_evidence_take_the_order_to_paid")
@@ -987,7 +1062,7 @@ class JsTradeWalkthroughTest {
     }
 
     /** One message as both parties hold it: the recipient's opened copy and the sender's `toSelf`. */
-    private class Delivered(val toRecipient: JsRumor, val toSelf: JsRumor) {
+    internal class Delivered(val toRecipient: JsRumor, val toSelf: JsRumor) {
         val orderIdHex: String? get() = toRecipient.orderIdHex
     }
 
@@ -998,7 +1073,7 @@ class JsTradeWalkthroughTest {
      * [answers] false sends the copy but has the fee recipient build no request (T116), so the
      * buyer's order waits at `committed`.
      */
-    private class Trade(val sendsCopy: Boolean = true, val answers: Boolean = true) {
+    internal class Trade(val sendsCopy: Boolean = true, val answers: Boolean = true) {
 
         companion object {
             /** Small streams are free for named parties (`FakeKeyRanges`). */
@@ -1467,7 +1542,7 @@ class JsTradeWalkthroughTest {
     }
 
     /** One party: the key it publishes, and the signer a page would supply for it. */
-    private class Party(signer: FakeCryptoSigner) {
+    internal class Party(signer: FakeCryptoSigner) {
         val key: String = signer.key.hex
         val signer: JsSigner = JsFlowFixtures.crossed(signer)
     }

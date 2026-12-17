@@ -9,8 +9,9 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 
 /**
- * Revision `1.18`'s text: which receipt a buyer's `paid` waits for, whose receipts count, and what
- * happens to a message after it is accepted.
+ * Revision `1.18`'s text: what a buyer's `paid` waits for, whose receipts count, which of two bills
+ * with one payment hash is refused, what a message with another fee term does, and what happens to a
+ * message after it is accepted.
  *
  * Each sentence is held to its home section, stated exactly once in the whole document, through
  * [CopyRule.occurrences], as [FeeNotEnforcedRuleTest] holds revision `1.15`'s.
@@ -21,21 +22,55 @@ class PaidOrderRulesTest {
     private val sentences: List<Pair<String, String>> = listOf(
         "### 7.1 " to "An accepted message keeps counting.",
         "### 7.1 " to "An implementation MUST keep the accepted messages that its orders' states rest on.",
-        "### 8.4 " to "It MUST abort the order, unless the order has accepted its fee payment request: from then on " +
-            "such a message changes nothing (§8.6, §9.2).",
-        "### 8.5 " to "From then on a fee receipt is accepted while the order is `awaiting_payment`, `paid`, " +
-            "`released` or `settled` (§9.2 check 6).",
-        "### 8.6 " to "a `type=2` whose invoice has the same payment hash (Appendix C) as one accepted for another " +
-            "payee on the same order MUST be rejected.",
+        "### 7.1 " to "With each one it MUST keep the time at which it first accepted the message, and the order in " +
+            "which the messages were accepted.",
+        "### 7.1 " to "A state rebuilt from kept messages MUST be computed in that order and at those times, not at " +
+            "the time of the rebuild: an invoice that was live when it was accepted (§9.2 check 5) still counts " +
+            "after it has expired.",
+        "### 7.1 " to "A client MUST NOT use disappearing messages for an order.",
+        "### 8.4 " to "A message that diverges at any point MUST be rejected and changes no state of the order, and " +
+            "the divergence MUST be surfaced to the user as a terms mismatch, not as a transient error.",
+        "### 8.4 " to "Before the provider is paid, the user MAY cancel (§11.2).",
+        "### 8.4 " to "A message from the fee recipient never ends the provider's order, and no diverging message " +
+            "ends an order that is `paid`, with a fee or without one.",
+        "### 8.5 " to "A fee receipt is accepted while the order is `awaiting_payment`, `paid`, `released` or " +
+            "`settled` (§9.2 check 6).",
+        "### 8.5 " to "Where the order became `paid` from `committed` without one (§8.8), it is accepted once while " +
+            "the order is `paid`, `released` or `settled`.",
+        "### 8.5 " to "It then moves no state, and the buyer can still pay the fee.",
+        "### 8.6 " to "Where it is the fee recipient's, the fee can no longer be paid through that order, the " +
+            "provider's payment is unaffected, and an implementation SHOULD NOT go on asking the buyer for the fee.",
+        "### 8.6 " to "Where a fee request and a provider request on one order have invoices with the same payment " +
+            "hash (Appendix C), the fee request is the one that MUST be rejected, whichever arrived first.",
+        "### 8.6 " to "A fee request that was accepted before the provider's arrived MUST give way to it and counts " +
+            "as never accepted, unless a fee receipt for it was recorded: then the provider's request MUST be " +
+            "rejected.",
+        "### 8.8 " to "A verified payment to the provider ends it: the order becomes `paid` from `committed` (§9.2, " +
+            "§11.2).",
         "### 9.2 " to "A receipt counts only when its seal (§7.2) is the order's buyer's: the key that the order's " +
             "`type=1` is attributed to.",
         "### 9.2 " to "A receipt sealed by any other key, the provider's and the fee recipient's included, MUST be " +
             "rejected.",
+        "### 9.2 " to "An implementation that does not know the buyer of an order MUST NOT count a receipt for it: " +
+            "one whose sender was compared with nobody may be the payee's own.",
+        "### 9.2 " to "The receipt itself is sealed by the buyer, as every receipt is.",
         "### 9.2 " to "A buyer's order becomes `paid` when the receipt for its `payee=provider` payment request is " +
-            "verified, or with no receipt when `price_msat` is `0`.",
+            "verified, whether the order is `awaiting_payment` or still `committed` (§8.8).",
         "### 9.2 " to "A fee receipt is verified and recorded separately, before or after that.",
-        "### 9.2 " to "An order MUST NOT be kept from `paid` by a fee receipt that is missing or fails a check, and " +
-            "an implementation SHOULD show that the fee is still open.",
+        "### 9.2 " to "An order MUST NOT be kept from `paid` by a fee payment request that is missing, or by a fee " +
+            "receipt that is missing or fails a check.",
+        "### 11.3 " to "Nothing a fee recipient sends, or fails to send, keeps an order from `paid` once the buyer's " +
+            "payment to the provider is verified, and nothing it sends ends an order.",
+        "## Appendix B" to "A later revision MUST NOT rely on it once programs that implement this document are in use.",
+    )
+
+    /** Sentences these rules replaced, which the document must not state anywhere any more. */
+    private val replaced: List<String> = listOf(
+        "It MUST abort the order",
+        "MUST abort the order",
+        "does not pass `committed` without the fee request",
+        "the sealing key MUST be the fee recipient's (§8.7)",
+        "SHOULD show that the fee is still open",
     )
 
     private val spec: List<String> = Section11.specificationLines()
@@ -55,6 +90,14 @@ class PaidOrderRulesTest {
     @Test
     fun `revision 1_18's sentences are each stated once in their home sections`() {
         assertNull(problem(spec), "in ${Section11.specPath()}")
+    }
+
+    @JsName("the_document_states_none_of_the_sentences_these_rules_replaced")
+    @Test
+    fun `the document states none of the sentences these rules replaced`() {
+        for (sentence in replaced) {
+            assertEquals(emptyList(), CopyRule.occurrences(spec, sentence), sentence)
+        }
     }
 
     /** The control: a sentence stated nowhere, twice or in another section is reported. */

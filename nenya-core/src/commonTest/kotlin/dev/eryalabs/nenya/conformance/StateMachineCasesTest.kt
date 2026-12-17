@@ -55,6 +55,22 @@ class StateMachineCasesTest {
             "a buyer's fee-bearing order with no fee request staying `committed` and reaching `cancelled` on its own `type=3`" to listOf(
                 "js/JsTradeWalkthroughTest.kt#a_fee_request_that_does_not_arrive_leaves_the_buyer_s_order_committed_until_it_cancels",
             ),
+            "the same order reaching `paid` from `committed` on the provider's receipt, with no cancellation " +
+                "counting after that and a late fee request and fee receipt moving no state" to listOf(
+                    "order/CommittedToPaidTest.kt#a_verified_payment_to_the_provider_makes_a_committed_order_paid",
+                    "order/CommittedToPaidTest.kt#after_the_payment_a_cancellation_and_the_clock_change_nothing",
+                    "order/CommittedToPaidTest.kt#a_fee_request_and_a_fee_receipt_after_the_payment_are_accepted_and_move_no_state",
+                    "js/JsTradeWalkthroughTest.kt#a_provider_paid_while_the_order_waits_makes_both_orders_paid_and_a_late_fee_is_recorded",
+                ),
+            "a provider's copy of that order reaching `paid` the same way" to listOf(
+                "js/JsTradeWalkthroughTest.kt#a_provider_paid_while_the_order_waits_makes_both_orders_paid_and_a_late_fee_is_recorded",
+                "js/JsKeptMessagesTest.kt#both_sides_rebuild_a_paid_order_at_the_kept_times_after_its_bill_expired",
+            ),
+            "an order in `committed` staying there on an accepted provider request without a receipt, on the " +
+                "fee's receipt alone, and on a receipt of another order, from another sender or for another amount" to listOf(
+                    "order/CommittedToPaidTest.kt#nothing_but_the_verified_payment_to_the_provider_leads_from_committed_to_paid",
+                    "order/CommittedToPaidTest.kt#no_evidence_exists_without_an_accepted_bill_for_exactly_the_price",
+                ),
             "an order whose `fee_msat` computes to `0` reaching `paid` with no fee invoice (the §8.3 deadlock probe)" to listOf(
                 "order/OrderControlsTest.kt#a_zero_fee_order_needs_no_fee_receipt_and_reaches_paid",
             ),
@@ -121,7 +137,7 @@ class StateMachineCasesTest {
     @Test
     fun `the row's named cases are exactly the pinned cases`() {
         val cases = namedCases(vendored)
-        assertEquals(11, cases.size, "revision 1.18's row names eleven cases")
+        assertEquals(14, cases.size, "revision 1.18's row names fourteen cases")
         assertEquals(cases.size, cases.toSet().size, "no case is named twice")
         assertEquals(CASES.keys, cases.toSet())
     }
@@ -150,7 +166,7 @@ class StateMachineCasesTest {
     @Test
     fun `a case added to the row fails`() {
         val added = withRow { it.replace("; and ", "; an order reaching `settled` twice; and ") }
-        assertEquals(12, namedCases(added).size)
+        assertEquals(15, namedCases(added).size)
         assertNotEquals(CASES.keys, namedCases(added).toSet())
     }
 
@@ -159,7 +175,7 @@ class StateMachineCasesTest {
     fun `a case removed from the row fails`() {
         for (case in namedCases(vendored).dropLast(1)) {
             val removed = withRow { it.replace("$case; ", "") }
-            assertEquals(10, namedCases(removed).size, "\"$case\" removed")
+            assertEquals(13, namedCases(removed).size, "\"$case\" removed")
             assertNotEquals(CASES.keys, namedCases(removed).toSet(), "\"$case\" removed")
         }
     }

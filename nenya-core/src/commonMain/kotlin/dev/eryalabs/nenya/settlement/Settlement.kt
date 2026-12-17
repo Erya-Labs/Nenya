@@ -244,8 +244,9 @@ public sealed interface Settlement {
      *
      * §9.2 counts a receipt only from the order's buyer. `OrderMachine` compares this with
      * [Order.buyer], on an order that records one, and [PaymentWriter.release] with the party the
-     * release is addressed to. An order opened from typed values records no buyer, so there the buyer
-     * given to [verify] is the only check. **It is never printed** (§12 items 2 and 11).
+     * release is addressed to. An order opened from typed values records no buyer, and there the
+     * machine takes a receipt only when [buyerChecked] is true. **It is never printed** (§12 items 2
+     * and 11).
      */
     public val sender: String
 
@@ -254,8 +255,9 @@ public sealed interface Settlement {
      *
      * The sender is no [PaymentCheck], so [checksNotPerformedHere] does not name it: this field does.
      * False means that no buyer was named and, at [verifyFeeReceipt], that the order records none
-     * either. Such a receipt may have been written by its own payee and counts for nothing until the
-     * caller has compared [sender] itself (§9.2, revision `1.18`).
+     * either. Such a receipt may have been written by its own payee and counts for nothing until its
+     * [sender] has been compared: an order that records its buyer does that, and one that does not
+     * refuses the receipt (`TransitionRejection.RECEIPT_SENDER_NOT_CHECKED`; §9.2, revision `1.18`).
      */
     public val buyerChecked: Boolean
 
@@ -299,6 +301,13 @@ public sealed interface Settlement {
 
         /** T3's evidence, over a preimage this library hashed itself (§9.2 checks 2 and 3). */
         public val payment: VerifiedPayment
+
+        /**
+         * The key the stored `type=2` was sealed by ([AcceptedPaymentRequest.sealedBy]), for the
+         * comparison with [Order.provider] that `OrderMachine` makes before a receipt moves an order.
+         * **It is never printed** (§12 items 2 and 11).
+         */
+        public val requestSealedBy: String
     }
 
     /**
@@ -455,7 +464,7 @@ public sealed interface Settlement {
          *   that passes all six checks. A caller that knows the buyer names it here. One that leaves
          *   it out is answered with [Settlement.buyerChecked] false and MUST compare
          *   [Settlement.sender] itself, or hand the result to [PaymentWriter.release] or to an order
-         *   that records its buyer, which do.
+         *   that records its buyer, which do. An order that records none refuses it.
          * @throws SettlementException [SettlementRejection.RECEIPT_NOT_FROM_BUYER] when [buyer] is
          *   named and did not seal the receipt;
          *   [SettlementRejection.NO_STORED_REQUEST] when no request was
@@ -488,7 +497,7 @@ public sealed interface Settlement {
             // One parse, and check 3's operand comes out of it. See this function's note.
             val invoice = checkedInvoice(stored, expectedAmount(receipt.payee, split))
             val payment = VerifiedPayment.verify(receipt.payee, invoice.paymentHash, preimage)
-            return PreimageAndInvoice(receipt, payment, emptySet(), buyerChecked = buyer != null)
+            return PreimageAndInvoice(receipt, stored, payment, emptySet(), buyerChecked = buyer != null)
         }
 
         /** §9.2: a receipt counts only from the order's buyer. A `null` [buyer] is one nobody named. */
@@ -516,37 +525,27 @@ public sealed interface Settlement {
          *
          * 1. **§8.4 — the fee term MUST match.** [FeeTermAgreement.across] over [earlierPoints]
          *    with this receipt's own `fee` tag appended, comparing the raw tag elements, which is
-         *    what "byte-identical" means. The first divergence aborts, named as a **terms
+         *    what "byte-identical" means. The first divergence refuses the receipt, named as a **terms
          *    mismatch** with the point and the side on
          *    [SettlementException.feeTermDivergence] — §8.4 requires it be surfaced that way and
          *    forbids "take the newest", "take the smaller" and silent renegotiation.
-         * 2. **§8.7 — the sealing key MUST be the fee recipient's.** See the note below on which
-         *    seal.
-         * 3. **§8.5 — the order MUST have reached `awaiting_payment`**: it is `awaiting_payment`,
-         *    `paid`, `released` or `settled`, read from T7's [Order] and never from a
-         *    `["status", ...]` token a counterparty chose (§9.1, §11.1, STOP RULE 12).
+         * 2. **§8.7 — the stored fee request MUST have been sealed by the fee recipient.** See the
+         *    note below on the two seals.
+         * 3. **§8.5 — the order MUST be `awaiting_payment`, `paid`, `released` or `settled`**, read
+         *    from T7's [Order] and never from a `["status", ...]` token a counterparty chose (§9.1,
+         *    §11.1, STOP RULE 12).
          *
          * The receipt's own seal is the buyer's, and this function compares it with the buyer [order]
          * records and with [buyer], whichever there are ([SettlementRejection.RECEIPT_NOT_FROM_BUYER]).
          * With neither, [Settlement.buyerChecked] on the answer is false.
          *
-         * ### Which seal §8.7 is about, stated rather than absorbed
+         * ### Two messages, two seals
          *
-         * §9.2 check 6 says "the sealing key MUST be the fee recipient's (§8.7)" about a
-         * `payee=fee` **receipt**, and §8.7 itself states the rule about the `type=2` payment
-         * request. Those cannot both be read literally of the receipt's own seal: §9.2's worked
-         * `kind:17` carries `"pubkey": "<buyer-pubkey-hex>"` and its own closing paragraph says
-         * "it is the *payer* who sends it", so a conformant fee receipt is sealed by the **buyer**.
-         * A check that required the receipt's own seal to be the fee recipient's would refuse
-         * every conformant fee receipt and deadlock every fee-bearing order — the same failure
-         * §8.5's revision `1.2` exists to undo, one message later.
-         *
-         * So the operand is the seal of the fee **invoice** this receipt settles, which is
-         * [AcceptedPaymentRequest.sealedBy] on the stored `type=2` check 1 already looked up. That
-         * is the reading under which §8.7, §9.2's example and check 6 all hold at once, and it is
-         * the rule §8.7 actually writes down: a fee invoice forwarded by the provider is rejected.
-         * [checkFeePaymentRequest] performs the same comparison at the moment the invoice arrives,
-         * which is where §8.7 puts it; this is the half that survives to settlement.
+         * The fee **payment request** is sealed by the fee recipient and the **receipt** for it by the
+         * buyer. Check 6 is about the first: its operand is [AcceptedPaymentRequest.sealedBy] on the
+         * stored `type=2` check 1 already looked up, and what it refuses is a fee invoice the provider
+         * forwarded (§8.7). [checkFeePaymentRequest] performs the same comparison at the moment the
+         * invoice arrives, which is where §8.7 puts it; this is the half that survives to settlement.
          *
          * ### What the equality does and does not establish
          *
@@ -576,9 +575,9 @@ public sealed interface Settlement {
          *
          * **Empty is a statement about this receipt and never about the set it belongs to.** Every
          * check §9.2 states is stated per receipt, so a provider invoice and a fee invoice committing
-         * to one payment would both settle here. [AcceptedPaymentRequest.accept] refuses the second
-         * of them when it arrives (§8.6), and `OrderMachine` refuses one payment offered as evidence
-         * of two (`TransitionRejection.RECEIPT_PAYMENT_DUPLICATED`) for a store that holds both.
+         * to one payment would both settle here. [AcceptedPaymentRequest.accept] keeps only the
+         * provider's of the two (§8.6), and `OrderMachine` refuses one payment offered as evidence of
+         * two (`TransitionRejection.RECEIPT_PAYMENT_DUPLICATED`) for a store that holds both.
          *
          * @param store the client's persistence, holding the `type=2` requests it accepted. It is
          *   read twice here — for check 1's invoice comparison and for §8.7's sealing key — and
@@ -677,15 +676,15 @@ public sealed interface Settlement {
                 throw SettlementException(
                     SettlementRejection.FEE_RECEIPT_STATE_NOT_AWAITING_PAYMENT,
                     null,
-                    "§9.2 check 6: a `payee=fee` receipt is accepted once the order has reached " +
-                        "`${OrderState.AWAITING_PAYMENT.token}` (§8.5), and this order is " +
-                        "`${order.state.token ?: "unknown"}`. The state was read from this " +
-                        "implementation's own order and not from a status token a " +
+                    "§9.2 check 6: a `payee=fee` receipt is accepted while the order is " +
+                        "`${OrderState.AWAITING_PAYMENT.token}`, `${OrderState.PAID.token}`, " +
+                        "`${OrderState.RELEASED.token}` or `${OrderState.SETTLED.token}` (§8.5), and " +
+                        "this order is `${order.state.token ?: "unknown"}`. The state was read from " +
+                        "this implementation's own order and not from a status token a " +
                         "counterparty sent. Note what this does **not** refuse: the fee payment " +
-                        "**request** is accepted as part of `${OrderState.COMMITTED.token} → " +
-                        "${OrderState.AWAITING_PAYMENT.token}` and never earlier — §8.5 says a " +
-                        "rule that refused it while the order was still " +
-                        "`${OrderState.COMMITTED.token}` would make " +
+                        "**request** is accepted while the order is " +
+                        "`${OrderState.COMMITTED.token}` and never earlier — §8.5 says a " +
+                        "rule that refused it there would make " +
                         "`${OrderState.AWAITING_PAYMENT.token}` unreachable for every fee-bearing " +
                         "order",
                 )
@@ -702,7 +701,7 @@ public sealed interface Settlement {
             // against another's.
             val invoice = checkedInvoice(identified, expectedAmount(receipt.payee, order.terms.split))
             val payment = VerifiedPayment.verify(receipt.payee, invoice.paymentHash, preimage)
-            return PreimageAndInvoice(receipt, payment, CHECK_SIX, buyerChecked)
+            return PreimageAndInvoice(receipt, identified, payment, CHECK_SIX, buyerChecked)
         }
 
         /**
@@ -812,7 +811,7 @@ public sealed interface Settlement {
          * Two shapes for one rule, and both are needed: [FeeTermAgreement.across] **reports** —
          * which is what a caller assembling an order's history wants, and what lets a test assert
          * on the point and the side without catching anything — while this **refuses**, because
-         * §8.4 says a divergence "MUST abort the order". The structured answer survives the throw
+         * §8.4 says the message "MUST be rejected". The structured answer survives the throw
          * on [SettlementException.feeTermDivergence] rather than being flattened into a message.
          */
         private fun agreementOrMismatch(sightings: List<FeeTermSighting>): FeeTermAgreement.Agreed {
@@ -822,9 +821,10 @@ public sealed interface Settlement {
                     SettlementRejection.FEE_TERM_MISMATCH,
                     SettlementVocabulary.FEE,
                     "§8.4: the same `(bps, recipient)` pair MUST appear byte-identically wherever " +
-                        "a `fee` tag appears for an order, and it does not. Any divergence MUST " +
-                        "abort the order and MUST be surfaced to the user as a **terms mismatch**, " +
-                        "not as a transient error; an implementation MUST NOT take the newest, " +
+                        "a `fee` tag appears for an order, and it does not. This message is refused " +
+                        "and changes no state of the order. It MUST be surfaced to the user as a " +
+                        "**terms mismatch**, not as a transient error, and before the provider is " +
+                        "paid the user may cancel; an implementation MUST NOT take the newest, " +
                         "take the smaller, or renegotiate silently. The point and the side are on " +
                         "`feeTermDivergence`",
                     feeTermDivergence = agreement,
@@ -1119,6 +1119,7 @@ public sealed interface Settlement {
         /** §9.2's evidence. Private, so the only door in is [verify]. */
         private class PreimageAndInvoice(
             receipt: PaymentReceipt,
+            stored: AcceptedPaymentRequest,
             override val payment: VerifiedPayment,
 
             /**
@@ -1137,6 +1138,7 @@ public sealed interface Settlement {
             override val payee: Payee = receipt.payee
             override val medium: PaymentMedium = receipt.medium
             override val sender: String = receipt.sender
+            override val requestSealedBy: String = stored.sealedBy
 
             /**
              * T3's performed set, composed with checks 1, 3, 4 and 5 — never redefined. See the

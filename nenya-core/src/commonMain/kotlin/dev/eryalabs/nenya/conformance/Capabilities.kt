@@ -445,14 +445,16 @@ public object Capabilities {
                 "checked against BigInteger over a sampled corpus, so it does not overflow; a " +
                 "fee payment is refused before `awaiting_payment` while the fee payment " +
                 "*request* is accepted as part of `committed → awaiting_payment` and never " +
-                "earlier (§8.5). The fee is not enforced against the buyer; the refusal of a fee " +
+                "earlier (§8.5); one that comes after the order became `paid` without it is " +
+                "accepted too and moves no state. The fee is not enforced against the buyer; the refusal of a fee " +
                 "payment before `awaiting_payment` reads the buyer's own order. A payee whose " +
                 "computed amount is 0 requires no invoice (§8.3), " +
                 "which is the clause that deadlocks an order when it is missed; §8.6's two " +
                 "invoices are two payees and there is no combined-invoice shape to refuse " +
-                "because there is none to build, and an invoice with the payment hash of the one " +
-                "already accepted for the other payee is refused when it arrives. §8.4 is done too, and that is what changed " +
-                "here: the `(bps, recipient)` pair is compared over the **raw tag elements**, " +
+                "because there is none to build, and of two invoices with one payment hash the " +
+                "fee's is refused, whichever arrived first, through PaymentRequestStore.remove " +
+                "where it was stored already. §8.4 is done too, and that is what changed here: the " +
+                "`(bps, recipient)` pair is compared over the **raw tag elements**, " +
                 "which is what byte-identical means, across all four points §8.4 marks REQUIRED " +
                 "and the three it marks OPTIONAL — with the MUST NOT on those three honoured, so " +
                 "a `payee=provider` message carrying no `fee` tag is accepted and one carrying a " +
@@ -482,18 +484,19 @@ public object Capabilities {
             notPerformed = emptySet(),
             note = "All six of §9.2's checks are now performed on the path OrderMachine consumes, " +
                 "which is why this item moved off PARTIAL. This is the buyer's `paid`. A " +
-                "provider's release rests on the evidence `PaymentWriter.release` takes, and an " +
-                "`Order` a provider opens on a fee-bearing order does not pass `committed` without " +
-                "the fee request. `awaiting_payment → paid` takes the provider's " +
-                "Settlement.Evidenced — a bare VerifiedPayment is not " +
-                "expressible there — and does not wait for the fee recipient's, which " +
-                "OrderMachine.recordFeeReceipt records before or after it and `Order.feeOpen` " +
-                "reports as outstanding. §9.2's rule that a receipt counts only from the order's " +
+                "provider's release rests on the evidence `PaymentWriter.release` takes, not on an " +
+                "`Order` the provider keeps. `awaiting_payment → paid` and `committed → paid` " +
+                "take the provider's Settlement.Evidenced — a bare VerifiedPayment is not " +
+                "expressible there — and do not wait for the fee recipient's, which " +
+                "OrderMachine.recordFeeReceipt records before or after it; `Order.feeOpen` " +
+                "reports that none was recorded. §9.2's rule that a receipt counts only from the order's " +
                 "buyer is applied wherever that key is known: OrderMachine compares the receipt's " +
                 "seal with the buyer of the decoded proposal, PaymentWriter.release with the party " +
                 "the release is addressed to, and Settlement.verify with the buyer its caller " +
-                "names. An order opened from typed values records no buyer, so there the caller " +
-                "MUST name it. Further, Settlement.verify performs check 1 (the receipt's " +
+                "names. An order opened from typed values records no buyer, and OrderMachine refuses " +
+                "a receipt on it whose sender was compared with nobody " +
+                "(TransitionRejection.RECEIPT_SENDER_NOT_CHECKED). Further, Settlement.verify " +
+                "performs check 1 (the receipt's " +
                 "BOLT-11 string compared byte-identically against the stored one, with a receipt " +
                 "nothing was stored for rejected outright), check 2 (lowercase hex decoding to " +
                 "exactly 32 bytes), check 3 in full, check 4 (the amount against `price_msat` for " +
@@ -537,7 +540,7 @@ public object Capabilities {
                 "its payment hash as a parameter. The machine-readable record of what the store " +
                 "path did is each result's own Settlement.checksPerformed, which composes checks " +
                 "1, 3, 4 and 5 with T3's two rather than widening VerifiedPayment's global claim. " +
-                "Decision B's gate is unchanged and still bites: `awaiting_payment → paid` " +
+                "Decision B's gate is unchanged and still bites: each way into `paid` " +
                 "REFUSES with TransitionRejection.PAYMENT_CHECKS_NOT_PERFORMED while any check " +
                 "that applies to the receipts offered was performed by nobody, computed from what " +
                 "applies to each payee minus what that receipt recorded as PERFORMED and never " +
@@ -633,7 +636,8 @@ public object Capabilities {
                 "screen. It answers the wait without a clock, through the order's state " +
                 "`committed`, the terms' `feePayeeRequired` and the store's `find` for the fee " +
                 "payee, and it accepts the buyer's `cancelled` there; that cancel does not " +
-                "recover a payment (§8.8).",
+                "recover a payment (§8.8). The provider's verified receipt ends the wait: the order " +
+                "becomes `paid` from `committed`.",
         ),
         ConformanceItem(
             number = 9,

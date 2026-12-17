@@ -183,7 +183,12 @@ public enum class SettlementRejection {
 
     /**
      * §8.6 (revisions `1.5` and `1.18`): a `type=2` whose invoice has the **payment hash** of one
-     * already accepted for a **different** payee on the same order. Both records are left untouched.
+     * already accepted for a **different** payee on the same order. The record held is left untouched.
+     *
+     * The fee recipient's request is the one refused, whichever of the two came first, so this answers
+     * a fee request that repeats the provider's hash. A provider's request is refused with it in two
+     * cases only: the order holds a receipt for the fee request, or the store did not drop that
+     * request ([PaymentRequestStore.remove]).
      *
      * §8.6's non-custodial rule, enforced at the moment of storage rather than at settlement: one
      * invoice presented as both payees' bills is a combined invoice with extra steps, and whoever
@@ -453,8 +458,8 @@ public enum class SettlementRejection {
      *
      * A refusal about the **operand** of §8.4's comparison rather than about the comparison, and
      * kept apart from [FEE_TERM_MISMATCH] for the reason that runs through this whole enum: a
-     * caller told "terms mismatch" aborts the order and tells its user the counterparty re-quoted
-     * the fee, and a caller told this looks at the tag it handed in.
+     * caller told "terms mismatch" tells its user the counterparty re-quoted the fee, and a caller
+     * told this looks at the tag it handed in.
      *
      * §8.1's bps-to-arity correspondence is deliberately **not** checked here, and the omission is
      * load-bearing rather than an oversight. §8.1 names a three-element `["fee", "0", "<pubkey>"]`
@@ -463,7 +468,7 @@ public enum class SettlementRejection {
      * can, and it must be **comparable**: `["fee", "0", X]` against a signed `["fee", "0"]` is
      * precisely somebody adding a fee recipient to a signed zero-fee term, which §8.4 calls a
      * divergence. Refusing it as malformed here would report a syntax error where a term was
-     * substituted, and would abort the order for the wrong stated reason.
+     * substituted.
      */
     MALFORMED_FEE_TERM,
 
@@ -506,11 +511,12 @@ public enum class SettlementRejection {
     /**
      * §8.4: the `(bps, recipient)` pair is not byte-identical at every point it appears.
      *
-     * "Any divergence at any point MUST abort the order and MUST be surfaced to the user as a
-     * **terms mismatch**, not as a transient error. An implementation MUST NOT 'take the newest',
-     * 'take the smaller', or renegotiate silently." The point and the side that diverged travel on
-     * [SettlementException.feeTermDivergence], because a caller that cannot say which point
-     * diverged cannot tell its user whether the fee was re-quoted or the recipient substituted.
+     * The message is refused and changes no state of the order; before the provider is paid the user
+     * may cancel. It "MUST be surfaced to the user as a terms mismatch, not as a transient error", and
+     * an implementation "MUST NOT 'take the newest', 'take the smaller', or renegotiate silently."
+     * The point and the side that diverged travel on [SettlementException.feeTermDivergence], because
+     * a caller that cannot say which point diverged cannot tell its user whether the fee was re-quoted
+     * or the recipient substituted.
      */
     FEE_TERM_MISMATCH,
 
@@ -545,12 +551,11 @@ public enum class SettlementRejection {
      * `awaiting_payment`, `paid`, `released` and `settled`.
      *
      * The distinction §8.5 calls load-bearing, and the half that bites is the receipt: the fee
-     * **payment request** is accepted as part of `committed → awaiting_payment` and is not refused
-     * here or anywhere. "A rule that rejected the fee `type=2` while the order was still
-     * `committed` would therefore make `awaiting_payment` unreachable for every fee-bearing order,
-     * and would make NENYA-1's own worked order (Appendix A, step 6, in the companion)
-     * illegal." §11.3
-     * invariant 2 is the direct test of the pairing.
+     * **payment request** is accepted as part of `committed → awaiting_payment`, or once the order
+     * became `paid` without it, and is not refused here or anywhere. "A rule that rejected the fee
+     * `type=2` while the order was still `committed` would therefore make `awaiting_payment`
+     * unreachable for every fee-bearing order, and would make NENYA-1's own worked order (Appendix A,
+     * step 6, in the companion) illegal." §11.3 invariant 2 is the direct test of the pairing.
      *
      * Until revision `1.18` the state had to be `awaiting_payment` itself, and the constant is named
      * for that. The order no longer waits for the fee receipt (§9.2), so one that arrives once the

@@ -292,9 +292,9 @@ class FeeTermCheckTest {
         )
     }
 
-    @JsName("s8_4_still_requires_a_divergence_abort_the_order_and_forbids_the_three_wrong_answers")
+    @JsName("s8_4_still_requires_a_divergence_be_rejected_and_forbids_the_three_wrong_answers")
     @Test
-    fun `§8_4 still requires a divergence abort the order, and forbids the three wrong answers`() {
+    fun `§8_4 still requires a divergence be rejected, and forbids the three wrong answers`() {
         val clause = Section84.divergenceClause
 
         assertTrue(
@@ -799,7 +799,7 @@ class FeeTermCheckTest {
     fun `a provider request and a provider receipt carrying no fee tag are accepted`() {
         // §8.4: "An implementation MUST NOT require a `fee` tag on any of the three." §9.2's own
         // worked `kind:17` is a provider receipt and "correctly carries no `fee` tag", so an
-        // over-strict checker aborts an order over the document's own example. The failure is
+        // over-strict checker refuses the document's own example. The failure is
         // closed, it only ever refuses conformant peers, and no test written from §8.4's REQUIRED
         // list alone would see it.
         val messages = FeeOrderMessages()

@@ -470,6 +470,23 @@ internal object OrderFixtures {
     }
 
     /**
+     * [TERMS]' order opened from typed values instead of from the buyer's `type=1`, at `committed` and at
+     * `awaiting_payment`. It records no buyer, so it has no key to compare a receipt's seal with (§9.2).
+     */
+    fun typedOrders(): Map<OrderState, Order> {
+        val machine = machineBeforeDeadlines()
+        val chain = chain()
+        val accepted = advanced(
+            machine,
+            machine.open(OrderEvent.Proposal(ORDER_ID, TERMS)),
+            OrderEvent.AcceptanceReceived(chain.accepted),
+        )
+        val committed = advanced(machine, accepted, OrderEvent.DeliveryCommitted(blob.commitment, Party.PROVIDER))
+        val awaiting = advanced(machine, committed, OrderEvent.PaymentRequestsReceived(chain.requests))
+        return listOf(committed, awaiting).associateBy { it.state }
+    }
+
+    /**
      * Run one event and return the order it produced, failing loudly if it was refused.
      *
      * A fixture chain that silently kept the old order on a refusal would build a cross-product

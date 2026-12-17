@@ -46,8 +46,8 @@ class FeeNotEnforcedRuleTest {
             "becomes `paid`, before it evaluates the `paid → disputed` deadline; this is an exception to §4.6's " +
             "receipt sequence.",
         "## 11. " to "§11.1 and §11.2 state the buyer's order.",
-        "## 11. " to "A provider MAY keep an order by the same table; where `fee_msat` is not `0`, that order does " +
-            "not pass `committed` without the fee request, and the release does not depend on it (§9.2).",
+        "## 11. " to "A provider MAY keep an order by the same table, and its release does not depend on that order " +
+            "(§9.2).",
         "## 11. " to "A fee recipient holds no order state in that role.",
     )
 
