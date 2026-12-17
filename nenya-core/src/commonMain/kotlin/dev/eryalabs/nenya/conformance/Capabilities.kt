@@ -368,12 +368,13 @@ public object Capabilities {
         ConformanceItem(
             number = 4,
             status = ConformanceStatus.PARTIAL,
-            specSections = setOf("7.1", "7.2", "7.3"),
+            specSections = setOf("7.1", "7.2", "7.3", "7.4", "7.5", "7.6"),
             evidenceClasses = setOf(
                 "dev.eryalabs.nenya.channel.AttributedRumor",
                 "dev.eryalabs.nenya.channel.Attribution",
                 "dev.eryalabs.nenya.channel.RumorKind",
                 "dev.eryalabs.nenya.channel.OrderMessageKind",
+                "dev.eryalabs.nenya.channel.ListingOrderWriter",
                 "dev.eryalabs.nenya.envelope.GiftWrap",
                 "dev.eryalabs.nenya.envelope.SealedMessage",
                 "dev.eryalabs.nenya.envelope.OpenedMessage",
@@ -419,6 +420,13 @@ public object Capabilities {
                 "any decryption, and GiftWrap.seal writes none. Keeping an accepted message after " +
                 "its wrap is deleted or missing is the client's: this library stores no message and " +
                 "takes none back. " +
+                "ListingOrderWriter.agreement refuses an order on a request from anybody but its " +
+                "author, and it and ListingOrderWriter.proposal refuse a `deliver_by` that has passed " +
+                "(§7.5). Two checks are the client's, because the library knows neither its user's " +
+                "orders nor the prices its user asks for: that no other order of the user has the order " +
+                "id (§7.4), and that the price is the one the provider asks for (§7.6), which " +
+                "AgreementCheck.PRICE names on an acceptance where the library did not find it to be " +
+                "the offer's own. " +
                 "Not done, and all three constants stay: sealing, wrapping and opening are " +
                 "*orchestrated* here and none of their cryptography is performed here — every " +
                 "encryption and decryption is the injected signer's and every signature verdict " +
@@ -453,7 +461,8 @@ public object Capabilities {
                 "invoices are two payees and there is no combined-invoice shape to refuse " +
                 "because there is none to build, and of two invoices with one payment hash the " +
                 "fee's is refused, whichever arrived first, through PaymentRequestStore.remove " +
-                "where it was stored already. §8.4 is done too, and that is what changed here: the " +
+                "where it was stored already. Stopping an order of the user's own for which the store " +
+                "holds another key's request is the client's. §8.4 is done too, and that is what changed here: the " +
                 "`(bps, recipient)` pair is compared over the **raw tag elements**, " +
                 "which is what byte-identical means, across all four points §8.4 marks REQUIRED " +
                 "and the three it marks OPTIONAL — with the MUST NOT on those three honoured, so " +

@@ -79,6 +79,13 @@ class PaidOrderRulesTest {
             "other key sealed, the buyer's included, releases nothing.",
         "### 11.3 " to "Nothing a fee recipient sends, or fails to send, keeps an order from `paid` once the buyer's " +
             "payment to the provider is verified, and nothing it sends ends an order.",
+        "## 17. " to "takes an order id once (§7.4), takes an order on a request from its author alone and no order " +
+            "whose `deliver_by` has passed (§7.5), and compares the price before it accepts (§7.6);",
+        "## 17. " to "stops an order of its own whose stored payment request is not its own (§8.6);",
+        "## 17. " to "releases only on a receipt for a payment request that it sealed itself (§9.2);",
+        "## 18. " to "a `type=1` under an order id that the user already bought under, and one under an order id " +
+            "that the user already sold under, each also after that order has ended (§7.4);",
+        "## 18. " to "an acceptance of a price the provider does not ask for, with `0` as a named case (§7.6);",
         "## Appendix B" to "A later revision MUST NOT rely on it once programs that implement this document are in use.",
     )
 
