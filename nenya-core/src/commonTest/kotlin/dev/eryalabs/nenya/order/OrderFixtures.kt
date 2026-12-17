@@ -86,10 +86,9 @@ import kotlin.test.fail
  *
  * Check 3 now reads that same invoice's `p` field, which tightens the rule a step further: a
  * receipt's `<proof>` and its own invoice's payment hash are **one fact** here, chosen together by
- * `(order index, stream)`. A fixture that set them apart would build a receipt the library refuses
- * `PREIMAGE_MISMATCH` before the rule under test was reached — so where a control wants two
- * receipts to prove one payment it draws both at one stream, and where it wants two payments it
- * draws two streams. See [invoice].
+ * `(order index, payee, stream)`. A fixture that set them apart would build a receipt the library
+ * refuses `PREIMAGE_MISMATCH` before the rule under test was reached — so where a control wants two
+ * receipts to prove one payment it draws the fee's at [PROVIDERS_PAYMENT]. See [invoice].
  */
 internal object OrderFixtures {
 
@@ -269,9 +268,10 @@ internal object OrderFixtures {
      * the difference an order's own record must end up reflecting.
      *
      * @param stream picks which generated preimage this order's invoices are derived from, and so
-     *   which payment the receipt proves. Two receipts drawn at different streams prove different
-     *   payments; two drawn at the **same** stream prove one payment offered twice, which is the
-     *   shape §8.6's non-custodial rule is about and which a control builds deliberately.
+     *   which payment the receipt proves. The two payees' receipts prove different payments at
+     *   every stream, except a fee receipt at [PROVIDERS_PAYMENT] beside a provider's at stream 0:
+     *   one payment offered twice, which is the shape §8.6's non-custodial rule is about and which a
+     *   control builds deliberately.
      *
      *   It selects the preimage rather than merely the proof, and it has to. §9.2 check 3's operand
      *   is the `p` field of the **stored** invoice, so a receipt's proof and its own invoice's `p`
@@ -290,21 +290,32 @@ internal object OrderFixtures {
     fun receiptThroughVerify(payee: Payee, stream: Int = 0, index: Int = ORDER_INDEX):
         Settlement.Evidenced = evidenced(payee, stream, index, throughFeePath = false)
 
+    /**
+     * The same receipt for [payee], sealed by [author] and put through plain `Settlement.verify`
+     * with no buyer named: what a caller holds that did not ask §9.2's question about the sender.
+     */
+    fun receiptSealedBy(author: String, payee: Payee = Payee.PROVIDER): Settlement.Evidenced {
+        val messages = messages(ORDER_INDEX, stream = 0)
+        val receipt = PaymentReceipt.decode(messages.receiptRumor(payee, author))
+        return Settlement.verify(receipt, messages.store, TERMS.split) as? Settlement.Evidenced
+            ?: fail("the receipt must evidence until somebody asks who sealed it")
+    }
+
     /** One generated preimage from the payment package's pinned run. Never typed. */
-    fun preimage(index: Int = ORDER_INDEX, stream: Int = 0): Preimage =
-        Preimage.ofHex(preimageHex(index, stream))
+    fun preimage(index: Int = ORDER_INDEX, stream: Int = 0, payee: Payee = Payee.PROVIDER): Preimage =
+        Preimage.ofHex(preimageHex(index, stream, payee))
 
     /**
-     * `SHA-256` of the preimage `(index, stream)`'s invoices carry in their `p` field, by the other
-     * route: the platform oracle in the payment package's own fixture.
+     * `SHA-256` of the preimage [payee]'s invoice at `(index, stream)` carries in its `p` field, by
+     * the other route: the platform oracle in the payment package's own fixture.
      *
      * The value a test compares `Settlement.Evidenced.payment.paymentHash` against to say check 3's
      * operand came out of the stored invoice. Two independent routes to one number — the composer
      * wrote `p` from this preimage, this hashes it — which is what makes that equality evidence
      * rather than a tautology.
      */
-    fun paymentHashFor(index: Int = ORDER_INDEX, stream: Int = 0): PaymentHash =
-        PaymentFixtures.paymentHashOf(preimage(index, stream))
+    fun paymentHashFor(index: Int = ORDER_INDEX, stream: Int = 0, payee: Payee = Payee.PROVIDER): PaymentHash =
+        PaymentFixtures.paymentHashOf(preimage(index, stream, payee))
 
     /** One verified receipt per payee in [payees], each with its own preimage. */
     fun receipts(payees: Set<Payee>, index: Int = ORDER_INDEX): Set<Settlement.Evidenced> =
@@ -658,7 +669,7 @@ internal object OrderFixtures {
 
         /** A real invoice for what [payee] is owed under [terms] (decision D). */
         fun requestInvoice(payee: Payee): String = SettlementFixtures.invoice(
-            preimageHex(index, REQUEST_STREAM),
+            preimageHex(index, REQUEST_STREAM, payee),
             SettlementFixtures.amountFor(payee, terms.split),
         )
 
@@ -797,32 +808,36 @@ internal object OrderFixtures {
         messagesByKey.getOrPut("$index/$stream") { Messages(index, stream) }
 
     /**
-     * How many preimage streams each order's fixtures are drawn at.
+     * How many preimage streams each payee's fixtures are drawn at, for each order.
      *
-     * Two, which is what the controls need: one receipt per payee proving a different payment, and
-     * a second draw for the sets that want two receipts for one payee or a fee receipt whose
-     * evidence is not the provider's. Raising it widens [PREIMAGES] and nothing else.
+     * Two, which is what the controls need: one receipt per payee, and a second draw for the sets
+     * that want two receipts for one payee. Raising it widens [PREIMAGES] and nothing else.
      */
     const val STREAMS: Int = 2
 
     /**
-     * One real preimage per `(order index, stream)`, from the payment package's pinned run.
+     * The fee stream whose preimage is the provider's at stream 0: one payment billed twice.
      *
-     * Keyed by the pair rather than by `(index, payee)`, and that is the whole shape of these
-     * fixtures since §9.2 check 3's operand became the stored invoice's `p` field. **Both** of an
-     * order's invoices at one stream are derived from this one preimage — they differ by their
-     * amount, which is what makes them §8.6's two separate invoices — so a receipt drawn for the
-     * provider at stream *s* and one drawn for the fee recipient at the same *s* prove one payment
-     * twice, and the `RECEIPT_PAYMENT_DUPLICATED` control has a shape to be built from without any
-     * value being typed. Two receipts at different streams prove two payments, which is what an
-     * order that reaches `paid` needs.
+     * §8.6 refuses the second of two such `type=2`s when it arrives, so no one store holds both. The
+     * provider's receipt and the fee's at this stream are verified against two stores.
+     */
+    const val PROVIDERS_PAYMENT: Int = STREAMS
+
+    /**
+     * One real preimage per `(order index, payee, stream)`, from the payment package's pinned run.
+     *
+     * The two payees' invoices at one stream have different payment hashes, which §8.6 requires of
+     * an order's two invoices. The fee's streams start [STREAMS] further on and wrap, so a fee
+     * invoice at [PROVIDERS_PAYMENT] shares the provider's preimage at stream 0 and the
+     * `RECEIPT_PAYMENT_DUPLICATED` control has a shape to be built from without any value being typed.
      */
     private val PREIMAGES: List<String> by lazy {
-        PaymentFixtures.preimageHex((OTHER_ORDER_INDEX + 1) * STREAMS)
+        PaymentFixtures.preimageHex((OTHER_ORDER_INDEX + 1) * STREAMS * Payee.entries.size)
     }
 
     /**
-     * The preimage `(index, stream)`'s invoices carry the SHA-256 of, failing loudly off the end.
+     * The preimage [payee]'s invoice at `(index, stream)` carries the SHA-256 of, failing loudly off
+     * the end.
      *
      * [PREIMAGES] is drawn once and sized for the two order indices and [STREAMS] streams this file
      * declares; a fixture that ran off it would report a stack trace about an array where the fix
@@ -831,13 +846,15 @@ internal object OrderFixtures {
      * Not private since T118: `FeeRequestWaitDeadlineTest` composes invoices at timestamps of its
      * own from these same preimages, and [Preimage] has no hex form to read them back from.
      */
-    fun preimageHex(index: Int, stream: Int): String {
-        val position = index * STREAMS + stream
+    fun preimageHex(index: Int, stream: Int, payee: Payee = Payee.PROVIDER): String {
+        val perOrder = STREAMS * Payee.entries.size
+        val drawn = if (payee == Payee.FEE) (STREAMS + stream) % perOrder else stream
+        val position = index * perOrder + drawn
         if (position !in PREIMAGES.indices) {
             fail(
                 "no preimage for order index $index at stream $stream: this fixture draws " +
                     "${PREIMAGES.size} of them, enough for order indices 0..$OTHER_ORDER_INDEX at " +
-                    "streams 0..${STREAMS - 1}. Raise OTHER_ORDER_INDEX or STREAMS",
+                    "streams 0..${perOrder - 1}. Raise OTHER_ORDER_INDEX or STREAMS",
             )
         }
         return PREIMAGES[position]
@@ -971,7 +988,7 @@ internal object OrderFixtures {
                     index = index,
                     payment = SettlementFixtures.requestPaymentTag(
                         SettlementFixtures.invoice(
-                            preimageHex(index, stream),
+                            preimageHex(index, stream, payee),
                             Msat.ofMsat(amountMsat),
                         ),
                     ),
@@ -989,14 +1006,19 @@ internal object OrderFixtures {
          * **one** rumor to feed both sides: a test that built the receipt from one set of tags and
          * the crossed rumor from a second would be comparing two messages rather than two
          * translations of one, and the two could agree while the crossing lost a tag.
+         *
+         * @param author who sealed it: the buyer, or the key a control forges a receipt with (§9.2).
          */
-        fun receiptRumor(payee: Payee): AttributedRumor.Bound = SettlementFixtures.boundSealedBy(
-            SettlementFixtures.buyer(index),
+        fun receiptRumor(
+            payee: Payee,
+            author: String = SettlementFixtures.buyer(index),
+        ): AttributedRumor.Bound = SettlementFixtures.boundSealedBy(
+            author,
             SettlementFixtures.receiptTags(
                 index = index,
                 payment = SettlementFixtures.paymentTag(
                     invoice(index, payee, stream),
-                    preimageHex(index, stream),
+                    preimageHex(index, stream, payee),
                 ),
                 payeeTag = SettlementFixtures.payeeTag(payee, index),
                 fee = if (payee == Payee.FEE) feeTag else null,
@@ -1010,13 +1032,10 @@ internal object OrderFixtures {
      *
      * A real invoice derived from a vendored example (decision D), carrying the amount §9.2 check 4
      * will demand of it — [PRICE] for the provider and §8.3's fee on it for the fee recipient — and,
-     * in its `p` field, the SHA-256 of `(index, stream)`'s preimage.
+     * in its `p` field, the SHA-256 of `(index, payee, stream)`'s preimage.
      *
-     * **The two payees' invoices at one stream share that `p` and differ in their amount.** That is
-     * §8.6's two separate invoices, and it is what makes one payment offered as evidence of two a
-     * constructible shape: a set of those two receipts passes check 1 twice, because each names its
-     * own stored string, and is refused for the payment they have in common. A receipt at a
-     * different stream, or for a different order, proves a different payment.
+     * The two payees' invoices at one stream differ in their amount and in that `p`: §8.6's two
+     * separate invoices. A fee invoice at [PROVIDERS_PAYMENT] shares the provider's `p` at stream 0.
      *
      * Cached, because deriving an invoice recomputes a bech32 checksum and a SHA-256 and the
      * cross-product asks for the same few thousands of times.
@@ -1024,7 +1043,7 @@ internal object OrderFixtures {
     fun invoice(index: Int, payee: Payee, stream: Int = 0): String =
         invoices.getOrPut("$index/${payee.token}/$stream") {
             SettlementFixtures.invoice(
-                preimageHex(index, stream),
+                preimageHex(index, stream, payee),
                 SettlementFixtures.amountFor(payee, TERMS.split),
             )
         }

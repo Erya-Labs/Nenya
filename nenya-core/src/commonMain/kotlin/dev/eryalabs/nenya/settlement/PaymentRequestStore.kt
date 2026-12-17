@@ -141,7 +141,8 @@ public sealed interface AcceptedPaymentRequest {
          *    library would refuse a receipt against is an invoice it must not have stored.
          * 6. [SettlementRejection.REQUEST_ALREADY_STORED] and
          *    7. [SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE], §8.6's two revision `1.5`
-         *    uniqueness rules. Both leave every existing record exactly as it was.
+         *    uniqueness rules, the second over the invoices' payment hashes since revision `1.18`.
+         *    Both leave every existing record exactly as it was.
          *
          * **The order is a decision and not an accident.** Who sealed the message is settled before
          * anything about its contents, because a request that is both from the wrong key and
@@ -300,19 +301,19 @@ public sealed interface AcceptedPaymentRequest {
                         "re-issued inside the order",
                 )
             }
+            val paymentHash = Bolt11Invoice.parse(request.invoice).paymentHash
             for (other in Payee.entries) {
                 if (other == request.payee) continue
                 val held = into.find(request.order, other) ?: continue
-                if (held.invoice.text != request.invoice.text) continue
+                if (Bolt11Invoice.parse(held.invoice).paymentHash != paymentHash) continue
                 throw SettlementException(
                     SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE,
                     SettlementVocabulary.PAYMENT,
-                    "§8.6: an invoice already accepted for one payee on an order MUST be rejected " +
-                        "for any other payee on that order. One payment cannot settle two payees, " +
-                        "and a combined bill is custody — somebody would hold " +
-                        "`price_msat + fee_msat` and owe another party the difference, which §1 " +
-                        "rules out. Both records are untouched. The comparison is over the " +
-                        "verbatim BOLT-11 string, which is the byte-identity §9.2 check 1 makes",
+                    "§8.6: an invoice with the payment hash of one already accepted for another " +
+                        "payee on the order MUST be rejected. One payment cannot settle two payees: " +
+                        "a combined bill is custody, which §1 rules out, and a buyer that has paid " +
+                        "one of two invoices sharing a hash cannot pay the other. Both records are " +
+                        "untouched",
                 )
             }
         }

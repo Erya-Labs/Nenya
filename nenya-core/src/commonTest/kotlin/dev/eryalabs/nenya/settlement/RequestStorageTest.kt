@@ -371,7 +371,7 @@ class RequestStorageTest {
 
     /**
      * The test program's own cheat, inverted: one bill sent as both the provider's and the fee
-     * recipient's is refused at the second request, in **either** order, and both records survive.
+     * recipient's is refused at the second request, in **either** order, and the first record survives.
      *
      * Nenya stored it twice without comment and caught the trick only when the two payment proofs
      * arrived — which is after the buyer has paid. §8.6's non-custodial rule is what it breaks:
@@ -385,12 +385,11 @@ class RequestStorageTest {
      * which §8.3 makes true at exactly 10 000 basis points: `floor(price × 10000 / 10000) = price`.
      * That is a legal term (§8.1 fixes the range at `0..10000` and §8.3's own note forbids refusing
      * an in-range value for being large), and it is the one under which a combined bill is
-     * arithmetically indistinguishable from two honest ones — which is precisely when a rule
-     * comparing invoice **strings** is the only thing left.
+     * arithmetically indistinguishable from two honest ones.
      *
      * At any other rate the two invoices differ in amount and check 4 catches the combined bill
      * first: the right verdict, for a reason that would stop applying the day the two figures
-     * happened to coincide.
+     * happened to coincide. Two different invoices with one payment hash are the test below.
      */
     @JsName("one_invoice_offered_as_two_payees_is_refused_in_either_order")
     @Test
@@ -429,13 +428,51 @@ class RequestStorageTest {
     }
 
     /**
-     * One side of the combined bill: a `type=2` for [payee] naming [invoice], under the maximum-rate
-     * [split] both payees are owed the same figure on.
+     * §8.6, revision `1.18`: two different invoices, each for exactly what its payee is owed, with
+     * one payment hash. The second to arrive is refused, whichever payee it is for, and the first
+     * record is untouched. A buyer that paid the first could never pay the second.
+     *
+     * The invoice strings and the amounts differ, so neither the old byte comparison nor check 4
+     * sees anything wrong. With a payment hash of its own the same second bill is stored.
+     */
+    @JsName("a_fee_invoice_with_the_provider_invoice_s_payment_hash_is_refused_in_either_order")
+    @Test
+    fun `a fee invoice with the provider invoice's payment hash is refused in either order`() {
+        val split = SettlementFixtures.split()
+        val order = SettlementFixtures.acceptedFor(split)
+        val preimages = PaymentFixtures.preimageHex(2)
+        fun bill(payee: Payee, preimage: String) = sameBill(
+            payee,
+            SettlementFixtures.invoice(preimage, SettlementFixtures.amountFor(payee, split)),
+            split,
+            split.term.basisPoints,
+        )
+
+        for (first in Payee.entries) {
+            val second = if (first == Payee.PROVIDER) Payee.FEE else Payee.PROVIDER
+            val store = PaymentRequestStore.inMemory()
+            val kept = SettlementFixtures.accept(bill(first, preimages[0]), store, clock(), order)
+
+            val refused = assertFailsWith<SettlementException>("$first first") {
+                SettlementFixtures.accept(bill(second, preimages[0]), store, clock(), order)
+            }
+            assertEquals(SettlementRejection.INVOICE_STORED_FOR_OTHER_PAYEE, refused.reason, "$first first")
+            assertSame(kept, store.find(order.acceptance.order, first), "$first first: untouched")
+            assertNull(store.find(order.acceptance.order, second), "$first first: nothing stored for the second")
+
+            val sound = SettlementFixtures.accept(bill(second, preimages[1]), store, clock(), order)
+            assertSame(sound, store.find(order.acceptance.order, second), "a hash of its own is stored")
+        }
+    }
+
+    /**
+     * One side of the combined bill: a `type=2` for [payee] naming [invoice], at [basisPoints], by
+     * default the maximum rate, on which both payees are owed the same figure.
      *
      * Sealed by the key §8.6 requires for that role, so what refuses the second of the pair is the
      * cross-payee rule and not a sender check that fired earlier.
      */
-    private fun sameBill(payee: Payee, invoice: String, split: FeeSplit) =
+    private fun sameBill(payee: Payee, invoice: String, split: FeeSplit, basisPoints: Int = FeeTerm.MAX_BASIS_POINTS) =
         SettlementFixtures.requestSealedBy(
             when (payee) {
                 Payee.PROVIDER -> SettlementFixtures.provider(ORDER)
@@ -446,7 +483,7 @@ class RequestStorageTest {
                 payment = SettlementFixtures.requestPaymentTag(invoice),
                 payeeTag = SettlementFixtures.payeeTag(payee, ORDER),
                 fee = if (payee == Payee.FEE) {
-                    SettlementFixtures.feeTag(ORDER, FeeTerm.MAX_BASIS_POINTS)
+                    SettlementFixtures.feeTag(ORDER, basisPoints)
                 } else {
                     null
                 },

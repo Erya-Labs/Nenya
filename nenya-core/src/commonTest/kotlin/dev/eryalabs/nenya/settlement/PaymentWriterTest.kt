@@ -69,6 +69,9 @@ class PaymentWriterTest {
         /** §9.2's preimage for the flow below, computed and never typed. */
         val PROOF: String = RumorWriterFixtures.proofFor(0)
 
+        /** The fee's, where one order has both: §8.6 refuses two payees' invoices with one payment hash. */
+        val FEE_PROOF: String = RumorWriterFixtures.proofFor(1)
+
         /**
          * The recipient's position in both tags that name it: §8.6's `["payee", "fee", <pubkey>]`
          * and §8.1's `["fee", "<bps>", "<recipient>"]`.
@@ -100,9 +103,9 @@ class PaymentWriterTest {
             extraTags = extraTags,
         )
 
-        /** A real invoice for [amount] whose `p` field is SHA-256 of [PROOF] (decision **D**). */
-        fun invoiceFor(amount: Msat): Bolt11Reference =
-            Bolt11Reference.recognise(SettlementFixtures.invoice(PROOF, amount))
+        /** A real invoice for [amount] whose `p` field is SHA-256 of [proof] (decision **D**). */
+        fun invoiceFor(amount: Msat, proof: String = PROOF): Bolt11Reference =
+            Bolt11Reference.recognise(SettlementFixtures.invoice(proof, amount))
     }
 
     // -------------------------------------------------------------------------------------------
@@ -856,7 +859,7 @@ class PaymentWriterTest {
             envelope(if (payee == Payee.FEE) FEE_RECIPIENT else PROVIDER, BUYER),
             ORDER,
             payee,
-            invoiceFor(Settlement.expectedAmount(payee, TERMS.split)),
+            invoiceFor(Settlement.expectedAmount(payee, TERMS.split), proofOf(payee)),
             // The **order's** fee recipient, on both payees: §8.4's pair names it wherever a `fee`
             // tag appears, and §8.6's `payee` tag takes it only on the fee side.
             feeRecipient = FEE_RECIPIENT,
@@ -871,13 +874,15 @@ class PaymentWriterTest {
             envelope(BUYER, PROVIDER),
             ORDER,
             payee,
-            invoiceFor(Settlement.expectedAmount(payee, TERMS.split)).text,
-            PROOF,
+            invoiceFor(Settlement.expectedAmount(payee, TERMS.split), proofOf(payee)).text,
+            proofOf(payee),
             feeRecipient = FEE_RECIPIENT,
             terms = TERMS,
         ),
         "§9.2's kind:17 for ${payee.token}",
     )
+
+    private fun proofOf(payee: Payee): String = if (payee == Payee.FEE) FEE_PROOF else PROOF
 
     /** [event] attributed to the key that authored it — §7.2's positive case. */
     private fun bound(event: WireEvent): AttributedRumor.Bound = RumorWriterFixtures.bound(event)
