@@ -165,13 +165,22 @@ A message can arrive before one it depends on, and count only once that one is t
 time this device first saw it then too, or the rebuilt order can differ from the first one.
 
 Count a message of your own only once a relay has taken the copy for its recipient. `seal` answers two
-copies. Write both to disk, apart from the kept messages, before you send anything, and publish
-`toRecipient`. Once a relay has accepted it, publish `toSelf`, step your order with that copy and add it to
-the kept messages with the current time. Until then, show the step as not sent yet, and publish the same
-copy again at intervals and after a restart. Sending an event again does no harm, but a message that is
-built anew can leave the other side with two different ones. An order that counts an unsent message goes
-on as if the other side had it: a provider whose release reached no relay sees the order as `released`,
-and the buyer, who has paid, never receives the key.
+copies. Write both to disk with the time you sealed them, apart from the kept messages, before you send
+anything, and publish `toRecipient`. Once a relay has accepted it, publish `toSelf`, step your order with
+that copy and add it to the kept messages with the current time. Until then, show the step as not sent
+yet, and publish the same copy again at intervals and after a restart. Sending an event again does no
+harm, but a message that is built anew can leave the other side with two different ones. An order that
+counts an unsent message goes on as if the other side had it: a provider whose release reached no relay
+sees the order as `released`, and the buyer, who has paid, never receives the key.
+
+A relay can also take a message while its answer is lost. The other side then has a message that your
+program shows as not sent. When a message from the other side shows this, such as a receipt that names
+your payment request, count your own message first, with the time you sealed it in place of the current
+time. Do not publish a payment request again once its invoice has expired, but keep its two copies until
+the order has another payment request or has ended. A provider that publishes it again and counts it with
+the current time refuses it `INVOICE_EXPIRED`, refuses the receipt of a buyer who paid in time
+`NO_STORED_REQUEST`, and never releases the file. Treat a proposal and its acceptance in the same way once
+the proposal's `expiration` has passed.
 
 A receipt that waits to be sent means that the user has paid, although the order still reads as unpaid.
 Until it counts, do not show the invoice for payment again, and do not step the order with a cancellation
