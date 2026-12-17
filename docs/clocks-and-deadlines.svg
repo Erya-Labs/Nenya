@@ -114,9 +114,9 @@
 
   <!-- b3: invoice expiry -->
   <rect x="64" y="920" width="832" height="86" rx="10" fill="#1a1d2b" stroke="#2b2f44" stroke-width="2"/>
-  <text x="84" y="948" fill="#eef0f8" font-size="13.5" font-weight="600">Invoice expiry is judged once &#8212; at the acceptance reading</text>
-  <text x="84" y="970" fill="#9aa0b8" font-size="12">An invoice&#8217;s timestamp + expiry is measured against the clock as it read when the type=2 payment request was accepted:</text>
-  <text x="84" y="986" fill="#9aa0b8" font-size="12">an invoice already expired at that reading MUST be rejected at acceptance.</text>
+  <text x="84" y="948" fill="#eef0f8" font-size="13.5" font-weight="600">Invoice expiry is judged once &#8212; at the time the request was first seen</text>
+  <text x="84" y="970" fill="#9aa0b8" font-size="12">An invoice&#8217;s timestamp + expiry is measured against the clock as it read when the type=2 payment request was first seen:</text>
+  <text x="84" y="986" fill="#9aa0b8" font-size="12">an invoice already expired at that reading MUST be rejected, and one that expires later still counts.</text>
 
   <text x="40" y="1062" fill="#9aa0b8" font-size="12">A non-normative illustration of &#167;4.6, &#167;7.1, &#167;7.5, &#167;8.6 and &#167;11.2 of NENYA-1 &#8212; every number above is the spec&#8217;s; the spec text governs.</text>
 </svg>

@@ -22,10 +22,11 @@ class PaidOrderRulesTest {
     private val sentences: List<Pair<String, String>> = listOf(
         "### 7.1 " to "An accepted message keeps counting.",
         "### 7.1 " to "An implementation MUST keep the accepted messages that its orders' states rest on.",
-        "### 7.1 " to "With each one it MUST keep the time at which it first accepted the message, and the order in " +
+        "### 7.1 " to "With each one it MUST keep the time at which it first saw the message, and the order in " +
             "which the messages were accepted.",
+        "### 7.1 " to "It MUST judge a message at the time it first saw it, also one that it can accept only later.",
         "### 7.1 " to "A state rebuilt from kept messages MUST be computed in that order and at those times, not at " +
-            "the time of the rebuild: an invoice that was live when it was accepted (§9.2 check 5) still counts " +
+            "the time of the rebuild: an invoice that was live when it was first seen (§9.2 check 5) still counts " +
             "after it has expired.",
         "### 7.1 " to "A client MUST NOT use disappearing messages for an order.",
         "### 8.4 " to "A message that diverges at any point MUST be rejected and changes no state of the order, and " +
@@ -71,6 +72,8 @@ class PaidOrderRulesTest {
         "does not pass `committed` without the fee request",
         "the sealing key MUST be the fee recipient's (§8.7)",
         "SHOULD show that the fee is still open",
+        "the time at which it first accepted",
+        "at the times it first accepted them",
     )
 
     private val spec: List<String> = Section11.specificationLines()

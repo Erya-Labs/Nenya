@@ -42,8 +42,8 @@ NIP-44 and signed by the sender's key. The gift wrap (`kind:1059`) is the seal e
 signed by a one-time key, with exactly one `p` tag naming the recipient. A wrap that carries an
 `expiration` tag is rejected, so a message sent with disappearing messages switched on never reaches
 the other side. A message once accepted keeps counting if its wrap is later deleted or missing. The
-implementation keeps it, with the time and the order in which it was accepted, and rebuilds an order
-from kept messages at those times.
+implementation keeps it, with the time it was first seen and the order in which the messages were
+accepted, and rebuilds an order from kept messages in that order and at those times.
 
 ![The envelope: rumor, seal and wrap, their keys, timestamps and size bounds, and the read order](../docs/envelope-nesting.svg)
 

@@ -552,14 +552,14 @@ a message as signature-verified on a verdict it did not obtain (§7.2, §17).
 An accepted message keeps counting. A deletion request (`kind:5`, NIP-09) for its gift wrap,
 whichever key signed it, or a wrap that a relay or a local store no longer holds MUST NOT undo a
 message an implementation has already accepted. An implementation MUST keep the accepted messages
-that its orders' states rest on. With each one it MUST keep the time at which it first accepted the
-message, and the order in which the messages were accepted. A state rebuilt from kept messages MUST
-be computed in that order and at those times, not at the time of the rebuild: an invoice that was
-live when it was accepted (§9.2 check 5) still counts after it has expired.
+that its orders' states rest on. With each one it MUST keep the time at which it first saw the
+message, and the order in which the messages were accepted. It MUST judge a message at the time it
+first saw it, also one that it can accept only later. A state rebuilt from kept messages MUST be
+computed in that order and at those times, not at the time of the rebuild: an invoice that was live
+when it was first seen (§9.2 check 5) still counts after it has expired.
 
 A client MUST NOT use disappearing messages for an order. NIP-17 sends them as an `expiration` tag
-on the gift wrap, and step 3 of the read procedure rejects such a wrap, so the recipient never sees
-the message and its sender is not told.
+on the gift wrap. A reader rejects that wrap (step 3), shows nothing, and the sender is not told.
 
 An implementation MAY reject event JSON carrying an unknown top-level key, and MAY reject a message
 whose recipient equals its sender other than as the sender's own copy from step 4.
@@ -958,7 +958,7 @@ An implementation MUST itself perform all six checks before treating a payment a
 1. **Invoice identity.** The receipt's BOLT-11 string MUST be byte-identical to the one in the
    stored `type=2` payment request for the same `order` and `payee`; with no stored request, the
    receipt MUST be rejected. An implementation MUST persist each accepted payment request with
-   the injected clock's value at acceptance.
+   the injected clock's value at acceptance, which is the time it first saw the request (§7.1).
 2. **Preimage shape and case.** The proof MUST be lowercase hex, never normalised (§4.3), and
    MUST decode to exactly 32 bytes.
 3. **Preimage check.** `SHA-256(preimage) == payment_hash`, where `payment_hash` is the BOLT-11
@@ -1386,7 +1386,7 @@ An implementation is **NENYA-1 conformant** if it:
    not conformant;
 4. enforces the seal/rumor pubkey equality check (§7.2), rejects a gift wrap carrying an
    `expiration` tag, keeps counting an accepted message whose wrap is deleted or missing, rebuilds
-   an order from kept messages at the times it first accepted them (§7.1), and publishes a
+   an order from kept messages at the times it first saw them (§7.1), and publishes a
    `kind:10050` (§7.3);
 5. requires a signed fee term, computes the fee exactly as specified without overflow,
    refuses an inconsistent term (§8.4), refuses a fee **payment** before `awaiting_payment`
