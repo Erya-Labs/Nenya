@@ -329,6 +329,17 @@ public enum class EnvelopeRejection(
      */
     NOT_ADDRESSED_TO_ME(EnvelopeSide.OPEN),
 
+    /**
+     * §7.1 read step 3: the wrap carries an `expiration` tag (NIP-40).
+     *
+     * Relays and local event stores delete an event at the time that tag names, or never store it,
+     * so its sender could have a message counted once and gone at the next load. Refused whatever
+     * the tag holds, a missing value and a time still ahead included, and before any decryption: the
+     * message never counts anywhere. A rumor's own `expiration` tag (§7.5) is a term of the order and
+     * has nothing to do with this one.
+     */
+    WRAP_HAS_EXPIRATION(EnvelopeSide.OPEN),
+
     /** The reader's own [Signer] answered [SeamAnswer.Unavailable] for its public key. */
     READER_PUBLIC_KEY_UNAVAILABLE(EnvelopeSide.OPEN),
 
@@ -983,6 +994,14 @@ public object GiftWrap {
                     "§7.1 step 3: the wrap's `p` tag names a key that is not this reader's, and the " +
                         "step requires rejecting before any decryption — so no ciphertext a stranger " +
                         "addressed elsewhere is ever handed to the signer",
+                )
+            }
+            if (wrap.event.tags.any { it[0] == EXPIRATION_TAG }) {
+                throw refuse(
+                    EnvelopeRejection.WRAP_HAS_EXPIRATION,
+                    "§7.1 step 3 rejects a gift wrap carrying an `$EXPIRATION_TAG` tag: relays and " +
+                        "event stores drop such an event (NIP-40), so the message would not be there " +
+                        "at the next load",
                 )
             }
             // Step 4. Over the id THIS library recomputed, against the key on the wrap itself.
@@ -1917,6 +1936,9 @@ public object GiftWrap {
 
     /** `["p", "<addressee>", "<relay hint>"]` — §7.1 step 3's single tag. */
     private const val RECIPIENT_TAG: String = "p"
+
+    /** NIP-40's tag, which §7.1 step 3 forbids on a gift wrap. */
+    private const val EXPIRATION_TAG: String = "expiration"
 
     /** The addressee sits second in that tag, after the name. */
     private const val RECIPIENT_VALUE_INDEX: Int = 1

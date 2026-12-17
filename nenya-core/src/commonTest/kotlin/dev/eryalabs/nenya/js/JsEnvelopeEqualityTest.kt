@@ -1,5 +1,6 @@
 package dev.eryalabs.nenya.js
 
+import dev.eryalabs.nenya.envelope.Envelope
 import dev.eryalabs.nenya.envelope.EnvelopeFixtures
 import dev.eryalabs.nenya.envelope.EnvelopeRejection
 import dev.eryalabs.nenya.envelope.EnvelopeSide
@@ -215,6 +216,13 @@ class JsEnvelopeEqualityTest {
             wrapJson,
             reader = EnvelopeFixtures.senderSigner(),
         )
+        reached += openRefusal(
+            "a wrap carrying an `expiration` tag",
+            EnvelopeRejection.WRAP_HAS_EXPIRATION,
+            Envelope().wrapAround(
+                tags = listOf(listOf("p", EnvelopeFixtures.recipientKey()), listOf("expiration", "9999999999")),
+            ),
+        )
         reached += openRefusal("rubbish instead of an event", EnvelopeRejection.MALFORMED_WRAP, "{")
         reached += openRefusal(
             "the rumor itself rather than its wrap",
@@ -222,7 +230,7 @@ class JsEnvelopeEqualityTest {
             JsBoundaryFixtures.json(EnvelopeFixtures.rumor()),
         )
 
-        assertEquals(3, reached.size, "each control must reach its own refusal")
+        assertEquals(4, reached.size, "each control must reach its own refusal")
         assertTrue(
             reached.all { name ->
                 EnvelopeRejection.entries.first { it.name == name }.side == EnvelopeSide.OPEN
